@@ -12,6 +12,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
 from .book import BookError
+from .cast import BEST, RECOMMENDED
 from .library import Invalid, Library, chapter_plan, example_line, words
 from .people import Ollama, OllamaError
 from .speech import lines_by_speaker, quotes
@@ -84,7 +85,8 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/voices")
     def voices():
-        return jsonify(ENGLISH_VOICES)
+        return jsonify([{"gender": gender, "recommended": best[:RECOMMENDED[gender]], "other": best[RECOMMENDED[gender]:]}
+                        for gender, best in BEST.items()])
 
     @app.get("/api/ollama")
     def ollama():

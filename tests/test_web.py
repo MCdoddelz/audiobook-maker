@@ -7,6 +7,7 @@ import pytest
 
 from audiobook_maker.library import Library
 from audiobook_maker.studio import Studio
+from audiobook_maker.voices import ENGLISH_VOICES
 from audiobook_maker.web import create_app
 from test_all import make_epub
 
@@ -128,3 +129,8 @@ def test_remove_book(web, query, kept):
     assert web.get("/api/books").json == []
     assert audio.exists() == kept
     assert bool(list(mine.parent.glob("*.mp3"))) == kept and mine.exists()
+
+
+def test_every_voice_is_in_the_menu_once(web):
+    listed = [v for group in web.get("/api/voices").json for v in group["recommended"] + group["other"]]
+    assert sorted(listed) == sorted(ENGLISH_VOICES)

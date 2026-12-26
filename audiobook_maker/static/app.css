@@ -48,6 +48,8 @@ button:hover:not(:disabled), .button:hover, select:hover { background: var(--hov
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 select:focus, input:not([type]):focus, textarea:focus { outline: none; border-color: var(--accent); }
+optgroup { color: var(--accent-strong); background: var(--panel-2); font-style: normal; }
+option { color: var(--text); }
 .primary { background: var(--accent); border-color: var(--accent-strong); color: var(--bg); font-weight: 700; }
 .primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-strong); }
 .primary:active:not(:disabled) { background: var(--accent-pressed); }

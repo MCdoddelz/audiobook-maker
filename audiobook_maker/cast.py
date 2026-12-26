@@ -8,13 +8,16 @@ from collections import Counter
 
 from .speech import lines_by_speaker
 
-# English voices from best to worst, as graded by the makers of Kokoro.
+# English voices from best to worst, as graded by the makers of Kokoro:
+# https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md
+# Nicole is graded higher, but whispers, so she comes after the voices that suit most books.
 BEST = {
     "female": ["af_heart", "af_bella", "bf_emma", "af_aoede", "af_kore", "af_sarah", "bf_isabella",
                "af_nicole", "af_nova", "af_alloy", "af_sky", "bf_alice", "bf_lily", "af_jessica", "af_river"],
     "male": ["am_fenrir", "am_michael", "am_puck", "bm_george", "bm_fable", "bm_lewis", "bm_daniel", "am_echo",
              "am_eric", "am_liam", "am_onyx", "am_adam", "am_santa"],
 }
+RECOMMENDED = {"female": 6, "male": 5}  # how many of the best to recommend: women graded C+ or better, men C or better
 MAIN_SHARE = 0.02  # of all lines
 MAIN_CHAPTERS = 3  # fewer in a short book
 

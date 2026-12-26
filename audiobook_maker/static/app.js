@@ -8,7 +8,7 @@ let book = null;      // the open book
 let current = 0;      // the open chapter
 let job = null;
 let sample = null;    // the sample that is playing
-let voices = [];      // [id, name] of every voice
+let voices = [];      // the female and the male voices, each with the recommended ones apart
 let chapter = null;   // the open chapter as the speakers view shows it
 let part = "text";    // the open part of the book page: text or cast
 let speakersShown = false;
@@ -86,8 +86,19 @@ function clock(seconds) {
 const working = (id) => job && ["starting", "reading", "writing", "people", "loading", "speakers"].includes(job.state) && (!id || job.book === id);
 
 function fill(select, options, value) {
-  select.replaceChildren(...options.map(([key, label]) => element("option", { value: key, textContent: label })));
+  const one = ([key, label]) => element("option", { value: key, textContent: label });
+  select.replaceChildren(...options.map((o) => (o.group ? element("optgroup", { label: o.group }, ...o.options.map(one)) : one(o))));
   select.value = value;
+}
+
+// Voices for a menu, the recommended ones first. A menu for a man or a woman starts with all voices that fit.
+function voiceMenu(gender) {
+  const name = (v) => [v, `${v[3].toUpperCase()}${v.slice(4)} (${ACCENTS[v.slice(0, 2)]})`];
+  const group = (v, kind) => ({ group: `${kind === "other" ? "Other" : "Recommended"} ${v.gender} voices`, options: v[kind].map(name) });
+  const fits = voices.filter((v) => v.gender === gender);
+  const rest = voices.filter((v) => v.gender !== gender);
+  return [...fits.flatMap((v) => [group(v, "recommended"), group(v, "other")]),
+    ...rest.map((v) => group(v, "recommended")), ...rest.map((v) => group(v, "other"))];
 }
 const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b).map((s) => [s, `${s}×`]);
 
@@ -349,7 +360,7 @@ function drawCast() {
   const standard = (field, name, note, count) => element("li", { className: "standard" },
     element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
     element("span", { className: "muted", textContent: count }), element("span"),
-    select(voices, book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
+    select(voiceMenu(field), book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
     listenButton(book[field]), element("span"));
 
   $("people").replaceChildren(
@@ -383,7 +394,7 @@ function drawPerson(person) {
     element("div", {}, name, element("small", { textContent: [person.storyteller ? "Tells the story" : "", ...person.aliases].filter(Boolean).join(", ") })),
     element("span", { className: "muted", textContent: lineCount(person.lines) }),
     select(GENDERS, person.gender, `Gender of ${person.name}`, (gender) => change("PATCH", castPath(person), { gender })),
-    select([["standard", standard], ...own, ...voices], chosen, `Voice of ${person.name}`, choose),
+    select([["standard", standard], ...own, ...voiceMenu(person.gender)], chosen, `Voice of ${person.name}`, choose),
     listenButton(used, person.id), more);
 }
 
@@ -569,12 +580,9 @@ async function route() {
 }
 
 async function start() {
-  voices = (await api("GET", "/voices")).map((v) => {
-    const name = v.slice(3);
-    return [v, `${name[0].toUpperCase()}${name.slice(1)} (${ACCENTS[v.slice(0, 2)]})`];
-  });
-  fill($("voice"), voices);
-  for (const name of ["voice", "female", "male"]) fill(document.forms[0].elements[name], voices);
+  voices = await api("GET", "/voices");
+  fill($("voice"), voiceMenu());
+  for (const name of ["voice", "female", "male"]) fill(document.forms[0].elements[name], voiceMenu(name));
 
   $("add").onclick = () => $("file").click();
   $("file").onchange = () => { addBooks([...$("file").files]); $("file").value = ""; };

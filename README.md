@@ -21,6 +21,7 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 
 - Add an EPUB or PDF with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
+- Voice menus start with the recommended voices, graded best by the makers of Kokoro.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
