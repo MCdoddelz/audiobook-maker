@@ -17,7 +17,7 @@ if [ ! -e .venv/ready ]; then
     uv venv --clear --python 3.12 .venv
     uv pip install --python "$python" pip
     "$python" -m pip install --index-url "$AMD_INDEX" "$TORCH"
-    uv pip install --python "$python" "qwen-tts==0.1.1" "torchaudio>=2.11"
+    uv pip install --python "$python" "qwen-tts==0.1.1"
     touch .venv/ready
 fi
 "$python" speed.py "$@"

@@ -7,6 +7,7 @@ import contextlib
 import os
 import sys
 import time
+import types
 import warnings
 from pathlib import Path
 
@@ -39,6 +40,18 @@ def quiet():
         os.close(nowhere)
 
 
+def leave_out_torchaudio():
+    """Put an empty stand-in where qwen_tts expects torchaudio.
+
+    The published torchaudio needs NVIDIA's libraries and AMD offers none for this PyTorch.
+    Only Qwen's older 25 Hz models use it, not the one measured here.
+    """
+    for name in ("torchaudio", "torchaudio.compliance", "torchaudio.compliance.kaldi"):
+        sys.modules[name] = types.ModuleType(name)
+    sys.modules["torchaudio"].compliance = sys.modules["torchaudio.compliance"]
+    sys.modules["torchaudio.compliance"].kaldi = sys.modules["torchaudio.compliance.kaldi"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", default="1,8,16,32", help="how many pieces to read at once")
@@ -55,6 +68,7 @@ def main():
         import torch
         import transformers
         from huggingface_hub import snapshot_download
+        leave_out_torchaudio()
         from qwen_tts import Qwen3TTSModel
     transformers.logging.set_verbosity_error()
     # AMD's MIOpen prepares itself anew for every length, which made Kokoro 25 times slower.
