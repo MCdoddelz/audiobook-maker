@@ -94,7 +94,7 @@ class Studio:
             raise Invalid("The app is still working on another task. Wait for it, or stop it first.")
         self._stop.clear()
         self.job = {"book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
-                    "chapter": chapter, "seconds_left": None, "error": None}
+                    "chapter": chapter, "seconds_left": None, "error": None, "device": None}
         threading.Thread(target=self._run, args=(work, book_id, *arguments), daemon=True).start()
 
     def stop(self):
@@ -181,11 +181,18 @@ class Studio:
             self._begin(book_id, "cast", "", self._find, texts, ollama)
 
     def _find(self, book_id, texts, ollama):
+        began, reading = time.monotonic(), self._progress("people")
+
+        def progress(done, total):
+            reading(done, total)
+            if done and not self.job["device"]:  # known once the model is loaded
+                self.job["device"] = self.job["ollama"] = ollama.device()
+
         with self._voice_lock:  # make room on the graphics card
             self._narrator = None
             _free_memory()
         try:
-            found = find_people(list(texts.values()), ollama, self._progress("people"))
+            found = find_people(list(texts.values()), ollama, progress)
         finally:
             ollama.unload()
         if not found:
@@ -194,8 +201,9 @@ class Studio:
         for person in found:
             new_person(people, **person)
 
-        self.job.update(state="loading", seconds_left=None, done=0, total=0)
+        self.job.update(state="loading", seconds_left=None, done=0, total=0, device=None)
         model = self._make_speakers(self._library.settings()["device"])
+        self.job["device"] = model.device
         progress, speakers, before = self._progress("speakers"), {}, 0
         total = sum(map(len, texts.values()))
         for number, text in texts.items():
@@ -203,6 +211,7 @@ class Studio:
                 before + len(text) * done // windows, total))
             before += len(text)
         self._library.set_cast(book_id, people, texts, speakers)
+        self.job["seconds"] = round(time.monotonic() - began)
         del model
         _free_memory()
 

@@ -37,8 +37,9 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 
 - **Find characters** lets Ollama list the people in the chapters you kept. A second, smaller model
   ([ModernBookNLP](https://huggingface.co/gasmichel/ModernBookNLP), 1.6 GB, downloaded the first time) then works out who says each line.
-- Tick **Main** for the characters that get their own voice. **More** joins two names of the same person, or removes one.
+- Every character has a voice menu. The app suggests voices for the main ones; the others start with the standard voices. **More** joins two names of the same person, or removes one.
 - **Show speakers**, in the Text tab, shows who says each line. Click a line to change it.
+- While it works, the app shows whether it uses the graphics card or the CPU.
 - Without Ollama, you can add characters yourself and click their lines.
 
 Expect some mistakes: in tests on novels, between one line in ten and one in five went to the wrong person, mostly in long dialogues without "she said". Finding the speakers needs the

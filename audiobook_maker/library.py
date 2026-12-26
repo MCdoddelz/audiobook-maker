@@ -255,10 +255,6 @@ class Library:
         def change(book):
             person = self.person(book, number)
             _apply(person, changes, PERSON_FIELDS)
-            if changes.get("main") and not person["voice"] and not person["storyteller"]:
-                used = {book["voice"], book["female"], book["male"],
-                        *(p["voice"] for p in book["cast"] if p["main"])}
-                person["voice"] = free_voice(person["gender"], used)
         return self._change(book_id, change)
 
     def remove_person(self, book_id, number, into=None) -> dict:

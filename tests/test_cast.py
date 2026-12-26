@@ -70,12 +70,17 @@ class Ollama:
             {"name": "the landlady", "also_called": [], "gender": "female"},
             {"name": "Nobody Here", "also_called": [], "gender": "male"}]}
 
+    def device(self):
+        return "graphics card"
+
     def unload(self):
         pass
 
 
 class Nearest:
     """Stands in for the speaker model: the nearest mention after the quotation speaks."""
+    device = "CPU"
+
     def __init__(self, device="cpu"):
         pass
 
@@ -131,7 +136,8 @@ def web(tmp_path, monkeypatch):
 
 def test_find_choose_and_make(web, monkeypatch):
     assert web.post(f"{web.book}/cast/find").status_code == 204
-    assert finish(web)["state"] == "done"
+    job = finish(web)
+    assert (job["state"], job["ollama"], job["device"]) == ("done", "graphics card", "CPU")
     book = web.get(web.book).json
     assert [(p["name"], p["lines"], p["main"]) for p in book["cast"]] == [
         ("Miss Reed", 2, True), ("Tom", 2, True), ("the landlady", 1, True)]

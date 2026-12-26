@@ -323,13 +323,16 @@ function drawCast() {
   $("cast-facts").textContent = !book.cast.length
     ? "Give each main character a voice. A local AI model in Ollama can list the characters for you, or you can add them yourself."
     : book.unassigned ? `${lineCount(book.unassigned)} without a speaker, read by the narrator.` : "Every line has a speaker.";
+  if (job && job.kind === "cast" && job.book === book.id && job.state === "done") {
+    $("cast-facts").textContent += ` Found in ${job.seconds < 90 ? `${job.seconds} seconds` : `${Math.round(job.seconds / 60)} minutes`}${job.ollama ? `, with Ollama on the ${job.ollama}` : ""}.`;
+  }
   $("find").textContent = book.cast.length ? "Find again" : "Find characters";
   $("find").className = book.cast.length ? "" : "primary";
   $("find").disabled = Boolean(working());
 
   const standard = (field, name, note, count) => element("li", { className: "standard" },
     element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
-    element("span", { className: "muted", textContent: count }), element("span"), element("span"),
+    element("span", { className: "muted", textContent: count }), element("span"),
     select(voices, book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
     listenButton(book[field]), element("span"));
 
@@ -344,8 +347,11 @@ function drawPerson(person) {
   const name = element("input", { value: person.name, spellcheck: false });
   name.setAttribute("aria-label", "Name");
   name.onchange = () => (name.value.trim() ? change("PATCH", castPath(person), { name: name.value }) : (name.value = person.name));
-  const main = element("input", { type: "checkbox", checked: person.main });
-  main.onchange = () => change("PATCH", castPath(person), { main: main.checked });
+  const standard = person.gender === "unknown" ? "Same as narrator" : `Standard ${person.gender} voice`;
+  const own = person.gender === "unknown" ? [] : [["narrator", "Same as narrator"]];
+  const chosen = !person.main ? "standard" : person.voice || (own.length ? "narrator" : "standard");
+  const choose = (value) => change("PATCH", castPath(person),
+    value === "standard" ? { main: false, voice: null } : { main: true, voice: value === "narrator" ? null : value });
   const others = book.cast.filter((p) => p !== person);
   const more = select([["", "More"], ["remove", "Remove"], ...others.map((p) => [p.id, `Same as ${p.name}`])], "", `More for ${person.name}`, async (value) => {
     more.value = "";
@@ -361,10 +367,7 @@ function drawPerson(person) {
     element("div", {}, name, element("small", { textContent: [person.storyteller ? "Tells the story" : "", ...person.aliases].filter(Boolean).join(", ") })),
     element("span", { className: "muted", textContent: lineCount(person.lines) }),
     select(GENDERS, person.gender, `Gender of ${person.name}`, (gender) => change("PATCH", castPath(person), { gender })),
-    element("label", { className: "check" }, main, element("span", { textContent: "Main" })),
-    person.main
-      ? select([["", "Same as narrator"], ...voices], person.voice || "", `Voice of ${person.name}`, (value) => change("PATCH", castPath(person), { voice: value || null }))
-      : element("span", { className: "muted", textContent: person.gender === "unknown" ? "Narrator" : `Standard ${person.gender} voice` }),
+    select([["standard", standard], ...own, ...voices], chosen, `Voice of ${person.name}`, choose),
     listenButton(used, person.id), more);
 }
 
@@ -445,11 +448,12 @@ function drawJob() {
   if (!mine) return;
   const share = job.total ? job.done / job.total : 0;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
+  const place = job.device ? ` on the ${job.device}` : "";
   $("job-text").textContent = {
     starting: job.kind === "cast" ? "Starting Ollama…" : "Starting the voice…",
-    people: `Reading the book to find the characters${left}`,
-    loading: "Loading the model that finds the speakers…",
-    speakers: `Finding out who says each line${left}`,
+    people: `Reading the book to find the characters${place}${left}`,
+    loading: "Loading the model that finds the speakers. The first time, it downloads 1.6 GB…",
+    speakers: `Finding out who says each line${place}${left}`,
     reading: `Reading ${job.chapter}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
   }[job.state];

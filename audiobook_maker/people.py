@@ -98,6 +98,14 @@ class Ollama:
                 body["options"]["temperature"] = 0.5
         return {}
 
+    def device(self) -> str | None:
+        """Where the loaded model runs."""
+        for model in self._call("/api/ps", timeout=5)["models"]:
+            if model["name"] in (self.model, f"{self.model}:latest") and model.get("size"):
+                share = model.get("size_vram", 0) / model["size"]
+                return "graphics card" if share > 0.99 else "CPU" if share < 0.01 else "graphics card and CPU together"
+        return None
+
     def unload(self):
         """Free the graphics memory."""
         self._call("/api/generate", {"model": self.model, "keep_alive": 0})

@@ -2,6 +2,7 @@
 
 A person is a main character with a voice of their own, or is read by the standard female or male voice.
 """
+import math
 import re
 from collections import Counter
 
@@ -15,7 +16,7 @@ BEST = {
              "am_eric", "am_liam", "am_onyx", "am_adam", "am_santa"],
 }
 MAIN_SHARE = 0.02  # of all lines
-MAIN_CHAPTERS = 3
+MAIN_CHAPTERS = 3  # fewer in a short book
 
 
 def new_person(cast, name, gender, aliases=(), main=False, voice=None, storyteller=False) -> dict:
@@ -42,7 +43,7 @@ def suggest(book, previous=()):
             continue
         person["main"] = person["storyteller"] or (
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
-            and chapters[person["id"]] >= min(MAIN_CHAPTERS, len(talking)))
+            and chapters[person["id"]] >= min(MAIN_CHAPTERS, math.ceil(len(talking) / 4)))
         if person["main"] and not person["storyteller"]:
             person["voice"] = free_voice(person["gender"], used)
             used.add(person["voice"])

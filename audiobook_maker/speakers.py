@@ -50,6 +50,10 @@ class SpeakerModel:
                         key=lambda i: torch.cuda.get_device_properties(i).total_memory)
             self._use(f"cuda:{index}")
 
+    @property
+    def device(self) -> str:
+        return "CPU" if self._device == "cpu" else "graphics card"
+
     def _use(self, device):
         self._device = device
         self._reader.to(device)
