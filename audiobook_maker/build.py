@@ -9,7 +9,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .pieces import split
 from .voices import SAMPLE_RATE
 
 
@@ -41,24 +40,24 @@ def _piece_path(work: Path, text, voice, speed) -> Path:
     return work / f"{key}.wav"
 
 
-def generate(chapters, narrator, voice, speed, work: Path, progress) -> list[Path]:
+def generate(plans, narrator, speed, work: Path, progress) -> list[Path]:
     """Return one WAV per chapter. Finished pieces are kept, so a stopped job resumes.
 
+    A plan is a list of (text, voice, seconds of silence after it), from pieces.plan.
     progress(done, total, chapter number) is called as pieces finish, counting only text that
     still had to be read. It may raise to stop the job.
     """
     work.mkdir(parents=True, exist_ok=True)
-    plan = [split(chapter.paragraphs) for chapter in chapters]
     todo = {}
-    for pieces in plan:
-        for text, _ in pieces:
+    for pieces in plans:
+        for text, voice, _ in pieces:
             path = _piece_path(work, text, voice, speed)
             if not path.exists():
                 todo[path] = len(text)
     done, total, results = 0, sum(todo.values()), []
     progress(0, total, 1)
-    for number, pieces in enumerate(plan, 1):
-        for text, _ in pieces:
+    for number, pieces in enumerate(plans, 1):
+        for text, voice, _ in pieces:
             path = _piece_path(work, text, voice, speed)
             if not path.exists():
                 write_wav(path, narrator.speak(text, voice, speed))
@@ -69,7 +68,7 @@ def generate(chapters, narrator, voice, speed, work: Path, progress) -> list[Pat
             out.setnchannels(1)
             out.setsampwidth(2)
             out.setframerate(SAMPLE_RATE)
-            for text, pause in pieces:
+            for text, voice, pause in pieces:
                 out.writeframes(_frames(_piece_path(work, text, voice, speed)) + b"\0\0" * int(pause * SAMPLE_RATE))
             # Close with a second of silence, up to a whole AAC frame so chapter marks stay exact.
             length = out.tell() + SAMPLE_RATE
@@ -78,10 +77,9 @@ def generate(chapters, narrator, voice, speed, work: Path, progress) -> list[Pat
     return results
 
 
-def tidy(chapters, voice, speed, work: Path):
+def tidy(plans, speed, work: Path):
     """Delete everything except the pieces the finished audiobook uses."""
-    keep = {_piece_path(work, text, voice, speed).name
-            for chapter in chapters for text, _ in split(chapter.paragraphs)}
+    keep = {_piece_path(work, text, voice, speed).name for pieces in plans for text, voice, _ in pieces}
     for path in work.iterdir():
         if path.name not in keep:
             path.unlink()

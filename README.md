@@ -26,6 +26,24 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
 
+## Voices for characters
+
+The Characters tab of a book gives each main character a voice. Everyone else is read by a standard female or male voice,
+and everything outside quotation marks by the narrator.
+
+This needs [Ollama](https://ollama.com/download/linux), a separate program that runs AI models on your computer, and one model:
+
+    ollama pull gemma4:12b-it-qat
+
+- **Find characters** lets Ollama list the people in the chapters you kept. A second, smaller model
+  ([ModernBookNLP](https://huggingface.co/gasmichel/ModernBookNLP), 1.6 GB, downloaded the first time) then works out who says each line.
+- Tick **Main** for the characters that get their own voice. **More** joins two names of the same person, or removes one.
+- **Show speakers**, in the Text tab, shows who says each line. Click a line to change it.
+- Without Ollama, you can add characters yourself and click their lines.
+
+Expect some mistakes: in tests on novels, between one line in ten and one in five went to the wrong person, mostly in long dialogues without "she said". Finding the speakers needs the
+graphics card version of the app.
+
 ## PDF files
 
 A PDF stores where words sit on the page, not what they mean, so the app works out the rest: it removes page numbers,

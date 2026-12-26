@@ -8,9 +8,13 @@ import uuid
 from pathlib import Path
 
 from .book import Chapter, read_book
+from .cast import free_voice, new_person, suggest, voice_of
+from .people import DEFAULT_MODEL
+from .pieces import plan
+from .speech import NARRATOR, follow_edit, quotes
 from .voices import DEFAULT_VOICE, ENGLISH_VOICES, data_folder
 
-DEFAULTS = {"voice": DEFAULT_VOICE, "speed": 1.0, "device": "auto", "mp3": False,
+DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
 
 
@@ -42,6 +46,16 @@ def _flag(value):
     return value
 
 
+def _gender(value):
+    if value not in ("female", "male", "unknown"):
+        raise Invalid("Choose female, male or unknown.")
+    return value
+
+
+def _own_voice(value):
+    return None if value is None else _voice(value)
+
+
 def _line(value):
     if not isinstance(value, str) or not value.strip():
         raise Invalid("This cannot be empty.")
@@ -67,10 +81,12 @@ def _folder(value):
     return value.strip()
 
 
-SETTINGS = {"voice": _voice, "speed": _speed, "device": _device, "mp3": _flag,
+SETTINGS = {"voice": _voice, "female": _voice, "male": _voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag,
             "keep_speech": _flag, "output_folder": _folder}
-BOOK_FIELDS = {"title": _line, "author": _line, "voice": _voice, "speed": _speed}
+BOOK_FIELDS = {"title": _line, "author": _line, "voice": _voice, "female": _voice, "male": _voice,
+               "speed": _speed}
 CHAPTER_FIELDS = {"title": _line, "text": _text, "include": _flag}
+PERSON_FIELDS = {"name": _line, "gender": _gender, "main": _flag, "voice": _own_voice}
 
 
 def _apply(target, changes, rules):
@@ -95,6 +111,26 @@ def words(text: str) -> int:
 
 def to_chapter(saved: dict) -> Chapter:
     return Chapter(saved["title"], [line.strip() for line in saved["text"].split("\n") if line.strip()])
+
+
+def chapter_plan(book: dict, chapter: dict, start=0, end=None) -> list[tuple[str, str, float]]:
+    """The pieces of a chapter, or of a part of it, each with the voice that reads it."""
+    end = len(chapter["text"]) if end is None else end
+    speech = [((max(a, start) - start, min(b, end) - start), voice_of(book, who))
+              for (a, b), who in zip(quotes(chapter["text"]), chapter["speakers"]) if a < end and b > start]
+    return plan(chapter["text"][start:end], book["voice"], *(zip(*speech) if speech else ((), ())))
+
+
+def example_line(book: dict, who: int) -> str:
+    """Something this character says, long enough to judge a voice by."""
+    lines = (chapter["text"][a:b] for chapter in book["chapters"]
+             for (a, b), speaker in zip(quotes(chapter["text"]), chapter["speakers"]) if speaker == who)
+    return max((line for line in lines if len(line) < 200), key=len, default="")
+
+
+def _set_text(chapter, text):
+    chapter["speakers"] = follow_edit(chapter["text"], text, chapter["speakers"])
+    chapter["text"] = text
 
 
 class Library:
@@ -125,6 +161,7 @@ class Library:
         book = read_book(path, name)
         chapters = [{"title": c.title, "text": "\n\n".join(c.paragraphs), "include": not c.skipped_by_default}
                     for c in book.chapters]
+        labelled = [{**c, "speakers": [None] * len(quotes(c["text"]))} for c in chapters]
         settings = self.settings()
         book_id = uuid.uuid4().hex[:12]
         # Fill a hidden folder first, so a half-added book never shows up.
@@ -135,7 +172,7 @@ class Library:
         _write_json(partial / "original.json", chapters)
         _write_json(partial / "book.json", {
             "title": book.title, "author": book.author, "voice": settings["voice"], "speed": settings["speed"],
-            "chapters": chapters, "audio": None, "made_from": None})
+            "female": settings["female"], "male": settings["male"], "cast": [], "chapters": labelled, "audio": None, "made_from": None})
         partial.rename(self._books / book_id)
         return book_id
 
@@ -146,7 +183,13 @@ class Library:
         return folder
 
     def get(self, book_id: str) -> dict:
-        return _read_json(self.folder(book_id) / "book.json")
+        book = _read_json(self.folder(book_id) / "book.json")
+        if "cast" not in book:  # added before version 0.4
+            settings = self.settings()
+            book.update(cast=[], female=settings["female"], male=settings["male"])
+            for chapter in book["chapters"]:
+                chapter["speakers"] = [None] * len(quotes(chapter["text"]))
+        return book
 
     def ids(self) -> list[str]:
         folders = [f for f in self._books.iterdir() if not f.name.startswith(".")]
@@ -164,7 +207,12 @@ class Library:
 
     def change_chapter(self, book_id, number: int, changes) -> dict:
         def change(book):
-            _apply(self.chapter(book["chapters"], number), changes, CHAPTER_FIELDS)
+            chapter = self.chapter(book["chapters"], number)
+            before = dict(chapter)
+            _apply(chapter, changes, CHAPTER_FIELDS)
+            if chapter["text"] != before["text"]:
+                text, chapter["text"] = chapter["text"], before["text"]
+                _set_text(chapter, text)
         return self._change(book_id, change)
 
     def include_all(self, book_id, include) -> dict:
@@ -177,7 +225,77 @@ class Library:
         original = self.chapter(_read_json(self.folder(book_id) / "original.json"), number)
 
         def change(book):
-            self.chapter(book["chapters"], number).update(title=original["title"], text=original["text"])
+            chapter = self.chapter(book["chapters"], number)
+            chapter["title"] = original["title"]
+            _set_text(chapter, original["text"])
+        return self._change(book_id, change)
+
+    # Characters
+
+    @staticmethod
+    def person(book, number):
+        person = next((p for p in book["cast"] if p["id"] == number), None)
+        if person is None:
+            raise Invalid("That character is no longer in the list.")
+        return person
+
+    def add_person(self, book_id, details) -> dict:
+        details = {"gender": "unknown", **(details if isinstance(details, dict) else {})}
+
+        def change(book):
+            person = {}
+            _apply(person, details, {"name": _line, "gender": _gender})
+            if "name" not in person:
+                raise Invalid("Write the name of the character.")
+            used = {book["voice"], book["female"], book["male"], *(p["voice"] for p in book["cast"] if p["main"])}
+            new_person(book["cast"], **person, main=True, voice=free_voice(person["gender"], used))
+        return self._change(book_id, change)
+
+    def change_person(self, book_id, number, changes) -> dict:
+        def change(book):
+            person = self.person(book, number)
+            _apply(person, changes, PERSON_FIELDS)
+            if changes.get("main") and not person["voice"] and not person["storyteller"]:
+                used = {book["voice"], book["female"], book["male"],
+                        *(p["voice"] for p in book["cast"] if p["main"])}
+                person["voice"] = free_voice(person["gender"], used)
+        return self._change(book_id, change)
+
+    def remove_person(self, book_id, number, into=None) -> dict:
+        """Remove a character, or join them with another one, who then says their lines."""
+        def change(book):
+            person = self.person(book, number)
+            if into is not None:
+                other = self.person(book, into)
+                if other is person:
+                    raise Invalid("Choose two different characters.")
+                other["aliases"] += [n for n in (person["name"], *person["aliases"]) if n not in other["aliases"]]
+                other["storyteller"] = other["storyteller"] or person["storyteller"]
+            book["cast"].remove(person)
+            for chapter in book["chapters"]:
+                chapter["speakers"] = [into if who == number else who for who in chapter["speakers"]]
+        return self._change(book_id, change)
+
+    def set_speaker(self, book_id, number: int, quote, who) -> dict:
+        def change(book):
+            speakers = self.chapter(book["chapters"], number)["speakers"]
+            if not isinstance(quote, int) or not 0 <= quote < len(speakers):
+                raise Invalid("The text has changed. Open the chapter again.")
+            if who not in (None, NARRATOR):
+                self.person(book, who)
+            speakers[quote] = who
+        return self._change(book_id, change)
+
+    def set_cast(self, book_id, people, texts: dict[int, str], speakers: dict[int, list]) -> dict:
+        """Store the characters that were found. The text may have been edited in the meantime."""
+        def change(book):
+            previous, book["cast"] = book["cast"], people
+            for number, chapter in enumerate(book["chapters"]):
+                if number in texts:
+                    chapter["speakers"] = follow_edit(texts[number], chapter["text"], speakers[number])
+                else:
+                    chapter["speakers"] = [None] * len(chapter["speakers"])
+            suggest(book, previous)
         return self._change(book_id, change)
 
     @staticmethod

@@ -12,11 +12,14 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
 from .book import BookError
-from .library import Invalid, Library, words
+from .library import Invalid, Library, chapter_plan, example_line, words
+from .people import Ollama, OllamaError
+from .speech import lines_by_speaker, quotes
 from .studio import Studio, audio_file, fingerprint
 from .voices import ENGLISH_VOICES, VoiceError, say
 
 WORDS_PER_MINUTE = 165
+EXAMPLE = "This is how I sound when I read a line from your book."
 
 
 def _summary(library, book_id, book):
@@ -32,7 +35,19 @@ def _summary(library, book_id, book):
 
 def _full(library, book_id, book):
     chapters = [{"title": c["title"], "include": c["include"], "words": words(c["text"])} for c in book["chapters"]]
-    return {**_summary(library, book_id, book), "chapters": chapters}
+    lines = lines_by_speaker(book["chapters"])
+    return {**_summary(library, book_id, book), "chapters": chapters, "female": book["female"], "male": book["male"],
+            "cast": [{**person, "lines": lines[person["id"]]} for person in book["cast"]],
+            "unassigned": sum(c["speakers"].count(None) for c in book["chapters"] if c["include"])}
+
+
+def _chapter(chapter):
+    """The chapter as it is shown: each paragraph in parts, with the number of the quotation it is."""
+    text, parts, at = chapter["text"], [], 0
+    for number, (start, end) in enumerate(quotes(text)):
+        parts += [[text[at:start], None], [text[start:end], number]]
+        at = end
+    return {**chapter, "parts": [part for part in [*parts, [text[at:], None]] if part[0]]}
 
 
 def create_app(library: Library, studio: Studio) -> Flask:
@@ -51,6 +66,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.errorhandler(Invalid)
     @app.errorhandler(BookError)
     @app.errorhandler(VoiceError)
+    @app.errorhandler(OllamaError)
     def explain(error):
         return jsonify(error=str(error)), 400
 
@@ -69,6 +85,13 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.get("/api/voices")
     def voices():
         return jsonify(ENGLISH_VOICES)
+
+    @app.get("/api/ollama")
+    def ollama():
+        try:
+            return jsonify(models=Ollama().models(), problem=None)
+        except OllamaError as error:
+            return jsonify(models=[], problem=str(error))
 
     @app.get("/api/settings")
     def settings():
@@ -107,7 +130,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.delete("/api/books/<book_id>")
     def remove_book(book_id):
         if studio.busy() and studio.job["book"] == book_id:
-            raise Invalid("This audiobook is being made. Stop it first.")
+            raise Invalid("The app is working on this book. Stop it first.")
         library.remove(book_id)
         return "", 204
 
@@ -123,7 +146,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.get("/api/books/<book_id>/chapters/<int:number>")
     def chapter(book_id, number):
         chapters = library.get(book_id)["chapters"]
-        return jsonify(library.chapter(chapters, number))
+        return jsonify(_chapter(library.chapter(chapters, number)))
 
     @app.patch("/api/books/<book_id>/chapters/<int:number>")
     def change_chapter(book_id, number):
@@ -140,8 +163,41 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.post("/api/books/<book_id>/sample")
     def sample(book_id):
         book = library.get(book_id)
-        audio = studio.sample(str(request.get_json().get("text", "")), book["voice"], book["speed"])
-        return Response(audio, mimetype="audio/wav")
+        wanted = request.get_json()
+        if "voice" in wanted:  # try a voice, with a line of the character it is meant for
+            if wanted["voice"] not in ENGLISH_VOICES:
+                raise Invalid("That voice does not exist.")
+            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, wanted["voice"], 0)]
+        else:
+            start, end = wanted.get("start"), wanted.get("end")
+            if not isinstance(start, int) or not isinstance(end, int) or start < 0:
+                raise Invalid("There is no text to read here.")
+            pieces = chapter_plan(book, library.chapter(book["chapters"], wanted.get("chapter", -1)), start, end)
+        return Response(studio.sample(pieces, book["speed"]), mimetype="audio/wav")
+
+    @app.post("/api/books/<book_id>/cast/find")
+    def find_cast(book_id):
+        studio.find_cast(book_id)
+        return "", 204
+
+    @app.post("/api/books/<book_id>/cast")
+    def add_person(book_id):
+        return jsonify(_full(library, book_id, library.add_person(book_id, request.get_json())))
+
+    @app.patch("/api/books/<book_id>/cast/<int:person>")
+    def change_person(book_id, person):
+        return jsonify(_full(library, book_id, library.change_person(book_id, person, request.get_json())))
+
+    @app.delete("/api/books/<book_id>/cast/<int:person>")
+    def remove_person(book_id, person):
+        into = request.args.get("into", type=int)
+        return jsonify(_full(library, book_id, library.remove_person(book_id, person, into)))
+
+    @app.patch("/api/books/<book_id>/chapters/<int:number>/speakers")
+    def set_speaker(book_id, number):
+        wanted = request.get_json()
+        library.set_speaker(book_id, number, wanted.get("quote"), wanted.get("who"))
+        return "", 204
 
     @app.post("/api/books/<book_id>/make")
     def make(book_id):

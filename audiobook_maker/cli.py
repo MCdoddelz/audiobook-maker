@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import build, voices
 from .book import BookError, read_book
-from .pieces import split
+from .pieces import plan, split
 
 
 def _numbers(value: str) -> set[int]:
@@ -141,7 +141,8 @@ def _run(options):
         return
 
     work = output.with_name(f".{output.stem}-pieces")
-    wavs = build.generate(chapters, narrator, options.voice, options.speed, work, _progress(chapters))
+    wavs = build.generate([plan("\n".join(c.paragraphs), options.voice) for c in chapters], narrator, options.speed, work,
+                          _progress(chapters))
     voices.say("Writing the audiobook...")
     build.write_m4b(book, chapters, wavs, output, work)
     if options.mp3:

@@ -7,7 +7,7 @@ import pytest
 
 from audiobook_maker import build, voices
 from audiobook_maker.epub import BookError, read_epub
-from audiobook_maker.pieces import MAX_CHARS, sentences, split
+from audiobook_maker.pieces import MAX_CHARS, plan, sentences, split
 
 OPF = """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <metadata><dc:title>Tea; a = Story</dc:title><dc:creator>A. Writer</dc:creator></metadata><manifest>
@@ -124,9 +124,10 @@ def test_damaged_audio_is_refused():
 def test_book_resumes_and_has_chapters(tmp_path):
     book = read_epub(make_epub(tmp_path / "b.epub"))
     engine, work, out = Fake(), tmp_path / "w", tmp_path / "it's.m4b"
-    build.generate(book.chapters, engine, "af_heart", 1.0, work, lambda *_: None)
+    plans = [plan("\n".join(c.paragraphs), "af_heart") for c in book.chapters]
+    build.generate(plans, engine, 1.0, work, lambda *_: None)
     calls = engine.calls
-    wavs = build.generate(book.chapters, engine, "af_heart", 1.0, work, lambda *_: None)
+    wavs = build.generate(plans, engine, 1.0, work, lambda *_: None)
     assert engine.calls == calls
     build.write_m4b(book, book.chapters, wavs, out, work)
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-of", "json", "-show_chapters", "-show_format", str(out)]))

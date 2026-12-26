@@ -36,7 +36,7 @@
       <p id="facts" class="muted"></p>
     </div>
     <div class="voice">
-      <label>Voice <select id="voice"></select></label>
+      <label>Narrator <select id="voice"></select></label>
       <label>Speed <select id="speed"></select></label>
       <button id="make" class="primary">Make audiobook</button>
     </div>
@@ -56,7 +56,18 @@
     <audio id="audio" preload="metadata"></audio>
   </section>
 
-  <section class="work">
+  <nav class="tabs parts"><button data-part="text">Text</button><button data-part="cast">Characters</button></nav>
+
+  <section id="cast" class="panel" hidden>
+    <div class="row">
+      <p id="cast-facts" class="muted"></p>
+      <button id="add-person">Add character</button>
+      <button id="find">Find characters</button>
+    </div>
+    <ul id="people"></ul>
+  </section>
+
+  <section id="work" class="work">
     <aside class="panel chapters">
       <div class="row">
         <label class="check"><input type="checkbox" id="all"><span>Chapters</span></label>
@@ -68,10 +79,12 @@
       <div class="row">
         <input id="chapter-title" class="serif" aria-label="Chapter title" spellcheck="false">
         <span id="saved" class="muted" role="status"></span>
+        <button id="view" title="See who says each line, and change it">Show speakers</button>
         <button id="listen" title="Reads the text you have selected, or from where the cursor is">Listen</button>
         <button id="restore">Restore original</button>
       </div>
       <textarea id="text" aria-label="Chapter text" lang="en"></textarea>
+      <div id="reader" lang="en" hidden></div>
     </div>
   </section>
   <p class="foot"><button id="remove" class="quiet">Remove book from library</button></p>
@@ -80,7 +93,9 @@
 <main id="settings" hidden>
   <h2>Settings</h2>
   <form class="panel settings">
-    <label><span>Voice for new books</span><select name="voice"></select></label>
+    <label><span>Narrator for new books</span><select name="voice"></select></label>
+    <label><span>Standard female voice for new books<small>Reads the women who are not main characters.</small></span><select name="female"></select></label>
+    <label><span>Standard male voice for new books<small>Reads the men who are not main characters.</small></span><select name="male"></select></label>
     <label><span>Speed for new books</span><select name="speed"></select></label>
     <label><span>Read with<small id="engine"></small></span>
       <select name="device">
@@ -88,12 +103,14 @@
         <option value="gpu">Graphics card only</option>
         <option value="cpu">CPU only</option>
       </select></label>
+    <label><span>Ollama model that lists the characters<small id="ollama"></small></span><select name="ollama_model"></select></label>
     <label><span>Save audiobooks in<small id="folder-error" class="bad"></small></span><input name="output_folder" class="mono" spellcheck="false"></label>
     <label><span>Also save one MP3 per chapter</span><input type="checkbox" name="mp3"></label>
     <label><span>Keep speech for quick changes<small>After an edit, only the changed sentences are read again. Uses about 170 MB per hour of audio.</small></span><input type="checkbox" name="keep_speech"></label>
   </form>
 </main>
 
+<div id="who" popover></div>
 <dialog id="ask"><p id="ask-text"></p><div class="row end"><button value="no">Cancel</button><button value="yes" class="danger"></button></div></dialog>
 <div id="toast" role="alert" hidden></div>
 <div id="drop" hidden><p class="serif">Drop to add the book</p></div>

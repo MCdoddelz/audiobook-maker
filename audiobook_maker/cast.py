@@ -1,0 +1,68 @@
+"""The characters of a book, and the voice that reads each of them.
+
+A person is a main character with a voice of their own, or is read by the standard female or male voice.
+"""
+import re
+from collections import Counter
+
+from .speech import lines_by_speaker
+
+# English voices from best to worst, as graded by the makers of Kokoro.
+BEST = {
+    "female": ["af_heart", "af_bella", "bf_emma", "af_aoede", "af_kore", "af_sarah", "bf_isabella",
+               "af_nicole", "af_nova", "af_alloy", "af_sky", "bf_alice", "bf_lily", "af_jessica", "af_river"],
+    "male": ["am_fenrir", "am_michael", "am_puck", "bm_george", "bm_fable", "bm_lewis", "bm_daniel", "am_echo",
+             "am_eric", "am_liam", "am_onyx", "am_adam", "am_santa"],
+}
+MAIN_SHARE = 0.02  # of all lines
+MAIN_CHAPTERS = 3
+
+
+def new_person(cast, name, gender, aliases=(), main=False, voice=None, storyteller=False) -> dict:
+    person = {"id": max((p["id"] for p in cast), default=0) + 1, "name": name, "aliases": list(aliases),
+              "gender": gender, "main": main, "voice": voice, "storyteller": storyteller}
+    cast.append(person)
+    return person
+
+
+def suggest(book, previous=()):
+    """Drop people who say nothing, choose the main characters, and give each a voice of their own."""
+    lines = lines_by_speaker(book["chapters"])
+    talking = [c for c in book["chapters"] if any(c["speakers"])]
+    chapters = Counter(who for c in talking for who in {w for w in c["speakers"] if w})
+    cast = sorted((p for p in book["cast"] if lines[p["id"]]), key=lambda p: -lines[p["id"]])
+    used = {book["voice"], book["female"], book["male"]}
+    chosen = {_plain(p["name"]): p for p in previous}
+    kept = [chosen[_plain(p["name"])] for p in cast if _plain(p["name"]) in chosen]
+    used |= {p["voice"] for p in kept if p["main"]}
+    for person in cast:
+        before = chosen.get(_plain(person["name"]))
+        if before:
+            person.update(main=before["main"], voice=before["voice"])
+            continue
+        person["main"] = person["storyteller"] or (
+            lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
+            and chapters[person["id"]] >= min(MAIN_CHAPTERS, len(talking)))
+        if person["main"] and not person["storyteller"]:
+            person["voice"] = free_voice(person["gender"], used)
+            used.add(person["voice"])
+    book["cast"] = cast
+
+
+def free_voice(gender, used) -> str | None:
+    """The best voice nobody uses yet. None means the narrator's voice."""
+    voices = BEST.get(gender)
+    return next((v for v in voices if v not in used), voices[0]) if voices else None
+
+
+def voice_of(book, who) -> str:
+    person = next((p for p in book["cast"] if p["id"] == who), None) if who else None
+    if person is None:
+        return book["voice"]
+    if person["main"]:
+        return person["voice"] or book["voice"]
+    return book.get(person["gender"]) or book["voice"]
+
+
+def _plain(name) -> str:
+    return re.sub(r"\s+", " ", name).strip().lower()

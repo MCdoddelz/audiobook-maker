@@ -4,6 +4,7 @@ import re
 MAX_CHARS = 350
 PARAGRAPH_PAUSE = 0.6
 SENTENCE_PAUSE = 0.2
+VOICE_PAUSE = 0.1  # between a quotation and the words around it
 
 ABBREVIATIONS = re.compile(
     r"(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr|Rev|Hon|Capt|Col|Gen|Lt|Sgt|vs|etc|No|Vol|pp|e\.g|i\.e)|\b[A-Z])\.$")
@@ -56,3 +57,38 @@ def split(paragraphs: list[str]) -> list[tuple[str, float]]:
         group = [g for g in group if re.search(r"\w", g)]
         pieces += [(g, SENTENCE_PAUSE) for g in group[:-1]] + [(group[-1], PARAGRAPH_PAUSE)]
     return pieces
+
+
+def plan(text: str, narrator: str, speech=(), voices=()) -> list[tuple[str, str, float]]:
+    """Return (text, voice, seconds of silence after it) for each piece.
+
+    speech holds the start and end of each quotation, and voices the voice that reads it.
+    """
+    found, start, spoken = [], 0, list(zip(speech, voices))
+    for paragraph in text.split("\n"):
+        end, at, parts = start + len(paragraph), start, []
+        while spoken and spoken[0][0][0] < end:
+            (first, last), voice = spoken.pop(0)
+            parts += [(text[at:first], narrator), (text[first:last], voice)]
+            at = last
+        parts.append((text[at:end], narrator))
+        start = end + 1
+
+        joined = []
+        for words, voice in parts:
+            if joined and (joined[-1][1] == voice or not re.search(r"\w", words)):
+                joined[-1] = (joined[-1][0] + words, joined[-1][1])
+            elif words.strip():
+                joined.append((words, voice))
+        if len(joined) > 1 and not re.search(r"\w", joined[0][0]):
+            joined[:2] = [(joined[0][0] + joined[1][0], joined[1][1])]
+
+        pieces = [(words, voice, pause) for part, voice in joined for words, pause in split([part.strip()])]
+        if pieces:
+            # Only the last piece ends the paragraph; the others end where the voice changes.
+            pieces = [(words, voice, VOICE_PAUSE if pause == PARAGRAPH_PAUSE else pause)
+                      for words, voice, pause in pieces[:-1]] + [pieces[-1]]
+            found += pieces
+        elif paragraph.strip() and found:  # a line of asterisks between scenes
+            found[-1] = (*found[-1][:2], PARAGRAPH_PAUSE * 2)
+    return found

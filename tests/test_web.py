@@ -110,5 +110,5 @@ def test_other_websites_are_refused(web):
 
 def test_sample(web):
     book = add(web)
-    assert web.post(f"{book}/sample", json={"text": "Hello."}).data[:4] == b"RIFF"
-    assert web.post(f"{book}/sample", json={"text": " "}).status_code == 400
+    assert web.post(f"{book}/sample", json={"chapter": 1, "start": 0, "end": 30}).data[:4] == b"RIFF"
+    assert web.post(f"{book}/sample", json={"chapter": 1, "start": 0, "end": 0}).status_code == 400

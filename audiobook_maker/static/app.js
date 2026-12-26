@@ -8,6 +8,11 @@ let book = null;      // the open book
 let current = 0;      // the open chapter
 let job = null;
 let sample = null;    // the sample that is playing
+let voices = [];      // [id, name] of every voice
+let chapter = null;   // the open chapter as the speakers view shows it
+let part = "text";    // the open part of the book page: text or cast
+let speakersShown = false;
+let listenFrom = 0;   // where Listen starts in the speakers view
 
 // Server
 
@@ -73,7 +78,7 @@ function clock(seconds) {
   return (s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ":" + pad(s % 60);
 }
 
-const working = (id) => job && ["starting", "reading", "writing"].includes(job.state) && (!id || job.book === id);
+const working = (id) => job && ["starting", "reading", "writing", "people", "loading", "speakers"].includes(job.state) && (!id || job.book === id);
 
 function fill(select, options, value) {
   select.replaceChildren(...options.map(([key, label]) => element("option", { value: key, textContent: label })));
@@ -84,8 +89,9 @@ const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b)
 // Books
 
 function status(b) {
-  if (working(b.id)) return ["gold", "Being made"];
-  if (job && job.book === b.id && job.state === "failed") return ["bad", "Failed"];
+  const making = job && job.book === b.id && job.kind === "audiobook";
+  if (making && working()) return ["gold", "Being made"];
+  if (making && job.state === "failed") return ["bad", "Failed"];
   if (b.audio) return b.changed ? ["warn", "Edited since"] : ["good", "Ready"];
   return ["none", "Not made yet"];
 }
@@ -184,7 +190,20 @@ function drawBook() {
   fill($("speed"), speeds(book.speed), book.speed);
   drawFacts();
   drawChapters();
+  drawCast();
+  drawPart();
   drawJob();
+}
+
+function drawPart() {
+  for (const tab of document.querySelectorAll("[data-part]")) tab.classList.toggle("on", tab.dataset.part === part);
+  $("work").hidden = part !== "text";
+  $("cast").hidden = part !== "cast";
+  $("view").hidden = !book.cast.length;
+  if (!book.cast.length) speakersShown = false;
+  $("view").textContent = speakersShown ? "Edit text" : "Show speakers";
+  $("text").hidden = speakersShown;
+  $("reader").hidden = !speakersShown;
 }
 
 function drawFacts() {
@@ -214,9 +233,13 @@ function drawChapters() {
 const openChapter = attempt(async (number) => {
   await flush();
   const id = book.id;
-  const chapter = await api("GET", chapterPath(number));
+  const opened = await api("GET", chapterPath(number));
   if (!book || book.id !== id) return;
+  chapter = opened;
   current = number;
+  listenFrom = 0;
+  drawReader();
+  $("reader").scrollTop = 0;
   $("chapter-title").value = chapter.title;
   $("text").value = chapter.text;
   $("text").scrollTop = 0;
@@ -238,31 +261,178 @@ const listen = attempt(async () => {
   if (sample) { stopSample(); return; }
   const { value, selectionStart: start, selectionEnd: end } = $("text");
   const from = start === end ? value.lastIndexOf("\n", start - 1) + 1 : start;
-  const text = value.slice(from, start === end ? undefined : end).slice(0, 700);
-  const button = $("listen");
+  // The app counts whole characters, while the browser counts some of them double.
+  const count = (text) => [...text].length;
+  const wanted = speakersShown
+    ? { chapter: current, start: listenFrom, end: count(chapter.text) }
+    : { chapter: current, start: count(value.slice(0, from)), end: count(start === end ? value : value.slice(0, end)) };
+  await play($("listen"), wanted);
+});
+
+async function play(button, wanted) {
+  stopSample();
+  const label = button.textContent;
   button.disabled = true;
   button.textContent = "Preparing…";
   try {
     await flush();
-    const sound = await api("POST", `/books/${book.id}/sample`, { text });
+    const sound = await api("POST", `/books/${book.id}/sample`, wanted);
     sample = new Audio(URL.createObjectURL(sound));
+    sample.reset = () => (button.textContent = label);
     sample.onended = stopSample;
     $("audio").pause();
     await sample.play();
-    button.textContent = "Stop listening";
+    button.textContent = button === $("listen") ? "Stop listening" : "Stop";
   } catch (error) {
     stopSample();
+    button.textContent = label;
     throw error;
   } finally {
     button.disabled = false;
   }
-});
+}
 
 function stopSample() {
-  if (sample) { sample.pause(); URL.revokeObjectURL(sample.src); }
+  if (sample) { sample.pause(); URL.revokeObjectURL(sample.src); sample.reset(); }
   sample = null;
-  $("listen").textContent = "Listen";
 }
+
+// Characters
+
+const castPath = (person) => `/books/${book.id}/cast/${person.id}`;
+const lineCount = (n) => (n === 1 ? "1 line" : n ? `${n.toLocaleString("en")} lines` : "");
+const GENDERS = [["female", "Female"], ["male", "Male"], ["unknown", "Unknown"]];
+
+function select(options, value, label, action) {
+  const node = element("select");
+  fill(node, options, value);
+  node.setAttribute("aria-label", label);
+  node.onchange = () => action(node.value);
+  return node;
+}
+
+function listenButton(voice, who) {
+  const button = element("button", { textContent: "Listen" });
+  button.onclick = attempt(() => (button.textContent === "Stop" ? stopSample() : play(button, { voice, who })));
+  return button;
+}
+
+function drawCast() {
+  const lines = (test) => book.cast.filter(test).reduce((sum, p) => sum + p.lines, 0);
+  const minor = (gender) => (p) => !p.main && p.gender === gender;
+  $("cast-facts").textContent = !book.cast.length
+    ? "Give each main character a voice. A local AI model in Ollama can list the characters for you, or you can add them yourself."
+    : book.unassigned ? `${lineCount(book.unassigned)} without a speaker, read by the narrator.` : "Every line has a speaker.";
+  $("find").textContent = book.cast.length ? "Find again" : "Find characters";
+  $("find").className = book.cast.length ? "" : "primary";
+  $("find").disabled = Boolean(working());
+
+  const standard = (field, name, note, count) => element("li", { className: "standard" },
+    element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
+    element("span", { className: "muted", textContent: count }), element("span"), element("span"),
+    select(voices, book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
+    listenButton(book[field]), element("span"));
+
+  $("people").replaceChildren(
+    standard("voice", "Narrator", "Reads everything outside quotation marks", ""),
+    standard("female", "Other women", "Standard female voice", lineCount(lines(minor("female")))),
+    standard("male", "Other men", "Standard male voice", lineCount(lines(minor("male")))),
+    ...book.cast.map(drawPerson));
+}
+
+function drawPerson(person) {
+  const name = element("input", { value: person.name, spellcheck: false });
+  name.setAttribute("aria-label", "Name");
+  name.onchange = () => (name.value.trim() ? change("PATCH", castPath(person), { name: name.value }) : (name.value = person.name));
+  const main = element("input", { type: "checkbox", checked: person.main });
+  main.onchange = () => change("PATCH", castPath(person), { main: main.checked });
+  const others = book.cast.filter((p) => p !== person);
+  const more = select([["", "More"], ["remove", "Remove"], ...others.map((p) => [p.id, `Same as ${p.name}`])], "", `More for ${person.name}`, async (value) => {
+    more.value = "";
+    if (value === "remove") {
+      if (await ask(`Remove ${person.name}? Their lines are then read by the narrator.`, "Remove")) await changeCast("DELETE", castPath(person));
+    } else {
+      const other = others.find((p) => p.id === Number(value));
+      if (await ask(`Join ${person.name} with ${other.name}? ${other.name} then says the lines of both.`, "Join")) await changeCast("DELETE", `${castPath(person)}?into=${value}`);
+    }
+  });
+  const used = person.main ? person.voice || book.voice : book[person.gender] || book.voice;
+  return element("li", { className: person.main ? "" : "minor" },
+    element("div", {}, name, element("small", { textContent: [person.storyteller ? "Tells the story" : "", ...person.aliases].filter(Boolean).join(", ") })),
+    element("span", { className: "muted", textContent: lineCount(person.lines) }),
+    select(GENDERS, person.gender, `Gender of ${person.name}`, (gender) => change("PATCH", castPath(person), { gender })),
+    element("label", { className: "check" }, main, element("span", { textContent: "Main" })),
+    person.main
+      ? select([["", "Same as narrator"], ...voices], person.voice || "", `Voice of ${person.name}`, (value) => change("PATCH", castPath(person), { voice: value || null }))
+      : element("span", { className: "muted", textContent: person.gender === "unknown" ? "Narrator" : `Standard ${person.gender} voice` }),
+    listenButton(used, person.id), more);
+}
+
+// Removing or joining characters also changes who says the lines of the open chapter.
+async function changeCast(method, path) {
+  await change(method, path);
+  await openChapter(current);
+}
+
+function speaker(who) {
+  if (who === 0) return "Narrator";
+  return book.cast.find((p) => p.id === who)?.name || "Unknown";
+}
+
+function drawReader() {
+  if (!chapter || !book) return;
+  let at = 0;
+  const nodes = [];
+  for (const [text, number] of chapter.parts) {
+    const start = at;
+    at += [...text].length;
+    if (number === null) { nodes.push(text); continue; }
+    const who = chapter.speakers[number];
+    const quote = element("span", { role: "button", tabIndex: 0, className: `quote ${who === null ? "unknown" : ""}` },
+      element("span", { className: "tag", textContent: speaker(who) }), text);
+    quote.onclick = () => chooseSpeaker(quote, number, start);
+    quote.onkeydown = (event) => { if (event.key === "Enter") quote.onclick(); };
+    nodes.push(quote);
+  }
+  $("reader").replaceChildren(...nodes);
+}
+
+function chooseSpeaker(quote, number, start) {
+  listenFrom = start;
+  const choose = (who) => attempt(async () => {
+    $("who").hidePopover();
+    await api("PATCH", `${chapterPath(current)}/speakers`, { quote: number, who });
+    chapter.speakers[number] = who;
+    const scroll = $("reader").scrollTop;
+    drawReader();
+    $("reader").scrollTop = scroll;
+    book = await api("GET", `/books/${book.id}`);
+    drawBook();
+  });
+  const options = [...book.cast.map((p) => [p.id, p.name]), [0, "Not speech, read by the narrator"], [null, "Unknown"]];
+  $("who").replaceChildren(...options.map(([who, name]) =>
+    element("button", { textContent: name, className: chapter.speakers[number] === who ? "on" : "", onclick: choose(who) })));
+  $("who").showPopover();
+  const place = quote.getClientRects()[0], menu = $("who").getBoundingClientRect();
+  $("who").style.left = `${Math.max(8, Math.min(place.left, innerWidth - menu.width - 8))}px`;
+  $("who").style.top = `${place.bottom + menu.height + 8 > innerHeight ? Math.max(8, place.top - menu.height - 4) : place.bottom + 4}px`;
+}
+
+const findCast = attempt(async () => {
+  if (book.cast.length && !(await ask("Look for the characters again? Voices you chose are kept for the same names. Speakers you set by hand are replaced.", "Find again"))) return;
+  await flush();
+  await api("POST", `/books/${book.id}/cast/find`);
+  job = (await api("GET", "/state")).job;
+  drawBook();
+});
+
+const addPerson = attempt(async () => {
+  let number = 1;
+  while (book.cast.some((p) => p.name === `Character ${number}`)) number++;
+  await change("POST", `/books/${book.id}/cast`, { name: `Character ${number}` });
+  const names = $("people").querySelectorAll("input:not([type])");
+  names[names.length - 1].select();
+});
 
 // Progress
 
@@ -270,16 +440,20 @@ function drawJob() {
   const mine = working(book.id);
   $("job").hidden = !mine;
   $("make").disabled = Boolean(working());
-  $("make").title = working() && !mine ? "Another audiobook is being made" : "";
+  $("make").title = working() && !mine ? "The app is working on another book" : "";
+  $("find").disabled = Boolean(working());
   if (!mine) return;
   const share = job.total ? job.done / job.total : 0;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   $("job-text").textContent = {
-    starting: "Starting the voice…",
+    starting: job.kind === "cast" ? "Starting Ollama…" : "Starting the voice…",
+    people: `Reading the book to find the characters${left}`,
+    loading: "Loading the model that finds the speakers…",
+    speakers: `Finding out who says each line${left}`,
     reading: `Reading ${job.chapter}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
   }[job.state];
-  if (job.state === "starting") $("job-bar").removeAttribute("value");
+  if (["starting", "loading"].includes(job.state)) $("job-bar").removeAttribute("value");
   else $("job-bar").value = share;
 }
 
@@ -293,12 +467,13 @@ async function poll() {
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
     const ended = before && job && before.state !== job.state && !working();
-    if (ended && job.state === "failed") complain(new Error(`The audiobook could not be made: ${job.error}`));
+    if (ended && job.state === "failed") complain(new Error(job.kind === "cast" ? job.error : `The audiobook could not be made: ${job.error}`));
     if (ended && book && book.id === job.book) {
       await flush();
       book = await api("GET", `/books/${book.id}`);
       drawBook();
-      loadPlayer();
+      if (job.kind === "audiobook") loadPlayer();
+      else await openChapter(current);
     } else if (book) drawJob();
     if (!$("books").hidden && before && job && before.state !== job.state) showBooks();
   } catch { /* the next action explains that the app is not running */ }
@@ -332,6 +507,10 @@ function drawPlayer() {
 const showSettings = attempt(async () => {
   const settings = await api("GET", "/settings");
   const form = document.forms[0];
+  const ollama = await api("GET", "/ollama");
+  const missing = !ollama.models.includes(settings.ollama_model);
+  fill(form.elements.ollama_model, [...ollama.models, ...(missing ? [settings.ollama_model] : [])].map((m) => [m, m]), settings.ollama_model);
+  $("ollama").textContent = ollama.problem || (missing ? `Not downloaded yet. Run: ollama pull ${settings.ollama_model}` : "");
   fill(form.elements.speed, speeds(settings.speed), settings.speed);
   for (const [name, value] of Object.entries(settings)) {
     const field = form.elements[name];
@@ -362,18 +541,20 @@ async function route() {
   for (const main of document.querySelectorAll("main")) main.hidden = main.id !== name;
   for (const tab of document.querySelectorAll(".tabs a")) tab.classList.toggle("on", (tab.dataset.tab === "settings") === (name === "settings"));
   scrollTo(0, 0);
+  part = "text";
+  speakersShown = false;
   if (name === "book") await openBook(id);
   else if (name === "settings") await showSettings();
   else await showBooks();
 }
 
 async function start() {
-  const voices = (await api("GET", "/voices")).map((v) => {
+  voices = (await api("GET", "/voices")).map((v) => {
     const name = v.slice(3);
     return [v, `${name[0].toUpperCase()}${name.slice(1)} (${ACCENTS[v.slice(0, 2)]})`];
   });
   fill($("voice"), voices);
-  fill(document.forms[0].elements.voice, voices);
+  for (const name of ["voice", "female", "male"]) fill(document.forms[0].elements[name], voices);
 
   $("add").onclick = () => $("file").click();
   $("file").onchange = () => { addBooks([...$("file").files]); $("file").value = ""; };
@@ -385,6 +566,14 @@ async function start() {
   editField("text", () => chapterPath(current), "text");
   $("all").onchange = () => change("PATCH", `/books/${book.id}/chapters`, { include: $("all").checked });
   $("listen").onclick = listen;
+  for (const tab of document.querySelectorAll("[data-part]")) tab.onclick = () => { part = tab.dataset.part; drawPart(); };
+  $("view").onclick = attempt(async () => {
+    speakersShown = !speakersShown;
+    if (speakersShown) await openChapter(current);  // the text may have been edited
+    drawPart();
+  });
+  $("find").onclick = findCast;
+  $("add-person").onclick = addPerson;
   $("restore").onclick = async () => {
     if (!(await ask("Bring back the original text of this chapter? Your edits to it are lost.", "Restore"))) return;
     await change("POST", `${chapterPath(current)}/restore`);
