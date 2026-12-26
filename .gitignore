@@ -10,4 +10,5 @@ build/
 .*-pieces/
 # Your own books
 *.epub
+*.pdf
 !examples/*.epub

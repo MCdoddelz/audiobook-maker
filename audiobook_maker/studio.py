@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import build
-from .epub import Book
+from .book import Book
 from .library import Invalid, Library, to_chapter
 from .pieces import split
 from .voices import SAMPLE_RATE, Narrator, reason

@@ -1,1 +1,1 @@
-"""Turn an English EPUB into an audiobook with a local AI voice."""
+"""Turn an English EPUB or PDF into an audiobook with a local AI voice."""

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from . import build, voices
-from .epub import BookError, read_epub
+from .book import BookError, read_book
 from .pieces import split
 
 
@@ -30,8 +30,8 @@ def _speed(value: str) -> float:
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB into an audiobook. Without a book, it opens the browser screen.")
-    parser.add_argument("book", nargs="?", type=Path, help="the EPUB file; leave it out to open the browser screen")
+    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB or PDF into an audiobook. Without a book, it opens the browser screen.")
+    parser.add_argument("book", nargs="?", type=Path, help="the EPUB or PDF file; leave it out to open the browser screen")
     parser.add_argument("--list", action="store_true", help="show the chapters and stop")
     parser.add_argument("--chapters", type=_numbers, metavar="3-10,12", help="read only these chapters")
     parser.add_argument("--voice", default=voices.DEFAULT_VOICE, choices=voices.ENGLISH_VOICES, metavar="NAME",
@@ -111,7 +111,7 @@ def _run(options):
     if not options.book.is_file():
         raise BookError(f"{options.book} was not found.")
 
-    book = read_epub(options.book)
+    book = read_book(options.book)
     if options.list:
         print(f"{book.title}, by {book.author}")
         for number, chapter in enumerate(book.chapters, 1):

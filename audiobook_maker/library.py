@@ -7,7 +7,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from .epub import Chapter, read_epub
+from .book import Chapter, read_book
 from .voices import DEFAULT_VOICE, ENGLISH_VOICES, data_folder
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "speed": 1.0, "device": "auto", "mp3": False,
@@ -120,8 +120,9 @@ class Library:
 
     # Books
 
-    def add(self, epub: Path) -> str:
-        book = read_epub(epub)
+    def add(self, path: Path, name: str = "") -> str:
+        """Add an EPUB or PDF. The name is used as the title if the file does not carry one."""
+        book = read_book(path, name)
         chapters = [{"title": c.title, "text": "\n\n".join(c.paragraphs), "include": not c.skipped_by_default}
                     for c in book.chapters]
         settings = self.settings()

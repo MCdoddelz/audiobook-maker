@@ -3,11 +3,12 @@ import posixpath
 import re
 import warnings
 import zipfile
-from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urldefrag
 
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+
+from .book import Book, BookError, Chapter, clean
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
@@ -16,37 +17,6 @@ BLOCKS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "s
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 # Fonts are often scrambled in books that are otherwise open; that is not copy protection.
 FONT_SCRAMBLING = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"}
-SKIP_TITLES = re.compile(
-    r"^(cover|title ?page|half ?title.*|copyright.*|(table of )?contents|index|imprint|colophon|"
-    r"(foot|end)?notes|bibliography|also by.*|landmarks|list of (figures|illustrations))$", re.I)
-
-
-class BookError(Exception):
-    """The book cannot be read; the message says why."""
-
-
-@dataclass
-class Chapter:
-    title: str
-    paragraphs: list[str] = field(default_factory=list)
-
-    @property
-    def words(self) -> int:
-        return sum(len(p.split()) for p in self.paragraphs)
-
-    @property
-    def skipped_by_default(self) -> bool:
-        return bool(SKIP_TITLES.match(self.title.strip()))
-
-
-@dataclass
-class Book:
-    title: str
-    author: str
-    chapters: list[Chapter]
-    cover: bytes | None = None
-
-
 def read_epub(path) -> Book:
     try:
         archive = zipfile.ZipFile(path)
@@ -147,7 +117,7 @@ def _read_document(data, anchors, has_toc, chapters):
 
     def flush():
         # Inline pieces carry their own spaces, so styled letters stay in their word.
-        text = _clean("".join(pending))
+        text = clean("".join(pending))
         pending.clear()
         if text:
             chapters[-1].paragraphs.append(text)
@@ -206,8 +176,4 @@ def _join(base, href):
 
 
 def _text(tag) -> str:
-    return _clean(tag.get_text(" ")) if tag else ""
-
-
-def _clean(text) -> str:
-    return re.sub(r"\s+", " ", text.replace("\u00ad", "").replace("\u200b", "")).strip()
+    return clean(tag.get_text(" ")) if tag else ""

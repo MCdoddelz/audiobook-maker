@@ -11,7 +11,7 @@ from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
-from .epub import BookError
+from .book import BookError
 from .library import Invalid, Library, words
 from .studio import Studio, audio_file, fingerprint
 from .voices import ENGLISH_VOICES, VoiceError, say
@@ -86,12 +86,12 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def add_book():
         upload = request.files.get("book")
         if upload is None:
-            raise Invalid("Choose an EPUB file.")
+            raise Invalid("Choose an EPUB or PDF file.")
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "book.epub"
+            path = Path(folder) / "upload"
             upload.save(path)
             try:
-                book_id = library.add(path)
+                book_id = library.add(path, Path(upload.filename or "").stem)
             except BookError as error:
                 raise BookError(str(error).replace(str(path), upload.filename or "The file")) from None
         return jsonify(id=book_id)

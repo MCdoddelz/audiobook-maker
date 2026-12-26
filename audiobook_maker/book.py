@@ -1,0 +1,50 @@
+"""What a book looks like once it has been read, whatever file it came from."""
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SKIP_TITLES = re.compile(
+    r"^(cover|title ?page|half ?title.*|copyright.*|(table of )?contents|index|imprint|colophon|"
+    r"(foot|end)?notes|bibliography|also by.*|landmarks|list of (figures|illustrations))$", re.I)
+
+
+class BookError(Exception):
+    """The book cannot be read; the message says why."""
+
+
+@dataclass
+class Chapter:
+    title: str
+    paragraphs: list[str] = field(default_factory=list)
+
+    @property
+    def words(self) -> int:
+        return sum(len(p.split()) for p in self.paragraphs)
+
+    @property
+    def skipped_by_default(self) -> bool:
+        return bool(SKIP_TITLES.match(self.title.strip()))
+
+
+@dataclass
+class Book:
+    title: str
+    author: str
+    chapters: list[Chapter]
+    cover: bytes | None = None
+
+
+def clean(text) -> str:
+    return re.sub(r"\s+", " ", re.sub("[\u00ad\u200b]", "", text)).strip()
+
+
+def read_book(path: Path, name: str = "") -> Book:
+    with open(path, "rb") as file:
+        start = file.read(1024)
+    if b"%PDF-" in start:
+        from .pdf import read_pdf
+        return read_pdf(path, name)
+    if start.startswith(b"PK"):
+        from .epub import read_epub
+        return read_epub(path)
+    raise BookError(f"{path} is not an EPUB or PDF file.")

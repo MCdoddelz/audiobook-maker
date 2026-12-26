@@ -1,6 +1,6 @@
 # audiobook-maker
 
-Turns an English EPUB into an audiobook with chapters, using the Kokoro AI voice on your own computer.
+Turns an English EPUB or PDF into an audiobook with chapters, using the Kokoro AI voice on your own computer.
 Linux only. It uses an AMD RX 7900 series card and falls back to the CPU if the card cannot be used.
 
 ## Install
@@ -19,12 +19,19 @@ The installer ends with a speed test of the graphics card and the CPU.
 
 This opens the app in your browser, at http://localhost:8765. Leave the terminal open while you use it.
 
-- Add an EPUB with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
+- Add an EPUB or PDF with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
+
+## PDF files
+
+A PDF stores where words sit on the page, not what they mean, so the app works out the rest: it removes page numbers,
+running headers and footnotes, joins lines into paragraphs, and looks for the chapters. If it finds no chapters, it makes
+parts of 20 pages. Look through the text before you make the audiobook, and use the EPUB if you have both.
+Scanned PDFs and PDFs locked with a password cannot be read.
 
 ## Update
 
