@@ -1,5 +1,6 @@
 import io
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -112,3 +113,18 @@ def test_sample(web):
     book = add(web)
     assert web.post(f"{book}/sample", json={"chapter": 1, "start": 0, "end": 30}).data[:4] == b"RIFF"
     assert web.post(f"{book}/sample", json={"chapter": 1, "start": 0, "end": 0}).status_code == 400
+
+
+@pytest.mark.parametrize("query,kept", [("", True), ("?audio=1", False)])
+def test_remove_book(web, query, kept):
+    web.patch("/api/settings", json={"mp3": True})
+    book = add(web)
+    web.post(f"{book}/make")
+    assert finish(web)["state"] == "done"
+    audio = Path(web.get(book).json["audio"])
+    mine = audio.with_suffix("") / "my notes.txt"
+    mine.write_text("keep")
+    assert web.delete(book + query).status_code == 204
+    assert web.get("/api/books").json == []
+    assert audio.exists() == kept
+    assert bool(list(mine.parent.glob("*.mp3"))) == kept and mine.exists()

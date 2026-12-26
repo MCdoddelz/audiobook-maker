@@ -131,7 +131,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def remove_book(book_id):
         if studio.busy() and studio.job["book"] == book_id:
             raise Invalid("The app is working on this book. Stop it first.")
-        library.remove(book_id)
+        library.remove(book_id, with_audio="audio" in request.args)
         return "", 204
 
     @app.get("/api/books/<book_id>/cover")

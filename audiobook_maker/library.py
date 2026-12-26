@@ -303,9 +303,19 @@ class Library:
     def finished(self, book_id, audio: Path, made_from: str):
         self._change(book_id, lambda book: book.update(audio=str(audio), made_from=made_from))
 
-    def remove(self, book_id):
-        """Forget the book. Finished audiobooks stay in the output folder."""
+    def remove(self, book_id, with_audio=False):
+        """Forget the book. The finished audiobook stays in the output folder unless with_audio is set."""
         with self._lock:
+            audio = self.get(book_id)["audio"]
+            if with_audio and audio:
+                audio = Path(audio)
+                audio.unlink(missing_ok=True)
+                folder = audio.with_suffix("")  # one MP3 per chapter
+                if folder.is_dir():
+                    for path in folder.glob("[0-9][0-9][0-9] *.mp3"):
+                        path.unlink()
+                    if not any(folder.iterdir()):
+                        folder.rmdir()
             shutil.rmtree(self.folder(book_id))
 
     # Files

@@ -45,16 +45,21 @@ const attempt = (action) => async (...args) => {
   try { return await action(...args); } catch (error) { complain(error); }
 };
 
-function ask(text, action) {
+// Resolves to false, or to { extra } with whether the extra choice was ticked.
+function ask(text, action, extra = "") {
   const dialog = $("ask");
   const [no, yes] = dialog.querySelectorAll("button");
   $("ask-text").textContent = text;
+  $("ask-extra").hidden = !extra;
+  $("ask-extra").lastChild.textContent = extra;
+  const box = $("ask-extra").firstChild;
+  box.checked = false;
   yes.textContent = action;
   dialog.showModal();
   return new Promise((resolve) => {
     no.onclick = () => dialog.close("no");
     yes.onclick = () => dialog.close("yes");
-    dialog.onclose = () => { resolve(dialog.returnValue === "yes"); dialog.returnValue = ""; };
+    dialog.onclose = () => { resolve(dialog.returnValue === "yes" && { extra: box.checked }); dialog.returnValue = ""; };
   });
 }
 
@@ -96,17 +101,28 @@ function status(b) {
   return ["none", "Not made yet"];
 }
 
+async function removeBook(b) {
+  const answer = await ask(`Remove “${b.title}” and your changes to it from the library?`, "Remove",
+    b.audio ? "Also delete the finished audiobook from your computer" : "");
+  if (!answer) return false;
+  await flush();
+  await api("DELETE", `/books/${b.id}${answer.extra ? "?audio=1" : ""}`);
+  return true;
+}
+
 const showBooks = attempt(async () => {
   const books = await api("GET", "/books");
   $("empty").hidden = books.length > 0;
   $("list").hidden = !books.length;
   $("list").replaceChildren(...books.map((b) => {
     const [colour, label] = status(b);
+    const remove = element("button", { className: "quiet", textContent: "Remove", onclick: attempt(async () => { if (await removeBook(b)) await showBooks(); }) });
+    remove.setAttribute("aria-label", `Remove ${b.title}`);
     return element("li", {}, element("a", { href: `#/book/${b.id}` },
       b.cover ? element("img", { src: `/api/books/${b.id}/cover`, alt: "" }) : element("span", { className: "blank" }),
       element("div", {}, element("div", { className: "name", textContent: b.title }), element("div", { className: "muted", textContent: b.author })),
       element("span", { className: "muted", textContent: duration(b.minutes) }),
-      element("span", { className: `status ${colour}`, textContent: label })));
+      element("span", { className: `status ${colour}`, textContent: label })), remove);
   }));
 });
 
@@ -584,10 +600,7 @@ async function start() {
     await openChapter(current);
   };
   $("remove").onclick = attempt(async () => {
-    if (!(await ask("Remove this book and your text edits from the library? A finished audiobook file is kept.", "Remove"))) return;
-    await flush();
-    await api("DELETE", `/books/${book.id}`);
-    location.hash = "#/";
+    if (await removeBook(book)) location.hash = "#/";
   });
   $("make").onclick = attempt(async () => {
     await flush();
