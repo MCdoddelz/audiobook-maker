@@ -1,0 +1,172 @@
+"""Kokoro on an AMD card through ROCm, with the CPU as the fallback.
+
+The two engines are separate programs on purpose. The graphics card uses PyTorch;
+the CPU uses ONNX Runtime, so it still works when PyTorch or ROCm is broken or missing.
+"""
+import hashlib
+import os
+import sys
+import urllib.request
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+SAMPLE_RATE = 24000
+DEFAULT_VOICE = "af_heart"
+# The PyTorch model speaks more quietly than the ONNX one. Matching them keeps the volume
+# steady when a book moves from the graphics card to the CPU.
+GPU_GAIN = 1.5
+MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+MODEL_FILES = {
+    "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+    "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+}
+ENGLISH_VOICES = [
+    "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova",
+    "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
+    "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
+    "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
+]
+
+
+class VoiceError(Exception):
+    """The engine could not produce usable speech."""
+
+
+def say(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def _checked(audio) -> np.ndarray:
+    audio = np.asarray(audio, dtype=np.float32).ravel()
+    if audio.size == 0 or not np.isfinite(audio).all() or np.abs(audio).max() < 1e-3:
+        raise VoiceError("the engine returned silence or damaged audio")
+    return audio
+
+
+def _hide_library_warnings():
+    """Keep harmless library messages out of the terminal; errors still show."""
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+    for category in (UserWarning, FutureWarning):
+        warnings.filterwarnings("ignore", category=category, module=r"(torch|kokoro)\b")
+
+
+class GpuEngine:
+    def __init__(self):
+        _hide_library_warnings()
+        import torch
+        from kokoro import KModel
+
+        # This switch controls AMD's MIOpen library, which prepares itself anew for every sentence
+        # length. On an RX 7900 XTX, reading was 2 times listening speed with it and 53 without.
+        torch.backends.cudnn.enabled = False
+
+        if not torch.cuda.is_available():  # ROCm cards appear under PyTorch's "cuda" name
+            raise VoiceError("PyTorch does not see a graphics card")
+        # A processor's built-in graphics can be listed first, so take the largest memory.
+        index = max(range(torch.cuda.device_count()),
+                    key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+        self.name = f"graphics card ({torch.cuda.get_device_name(index)})"
+        self._model = KModel(repo_id="hexgrad/Kokoro-82M").to(f"cuda:{index}").eval()
+        self._pipelines = {}
+
+    def speak(self, text, voice, speed) -> np.ndarray:
+        language = voice[0]
+        if language not in self._pipelines:
+            from kokoro import KPipeline
+            self._pipelines[language] = KPipeline(
+                lang_code=language, repo_id="hexgrad/Kokoro-82M", model=self._model)
+        parts = [result.audio.cpu().numpy()
+                 for result in self._pipelines[language](text, voice=voice, speed=speed)
+                 if result.audio is not None]
+        return _checked(np.concatenate(parts) * GPU_GAIN if parts else [])
+
+
+class CpuEngine:
+    name = "CPU"
+
+    def __init__(self):
+        from kokoro_onnx import Kokoro
+
+        folder = _model_folder()
+        self._kokoro = Kokoro(str(folder / "kokoro-v1.0.onnx"), str(folder / "voices-v1.0.bin"))
+
+    def speak(self, text, voice, speed) -> np.ndarray:
+        language = "en-gb" if voice[0] == "b" else "en-us"
+        audio, _ = self._kokoro.create(text, voice=voice, speed=speed, lang=language)
+        return _checked(audio)
+
+
+def _twice(engine, text, voice, speed):
+    # The first request after starting ROCm can fail once, so ask again before giving up.
+    try:
+        return engine.speak(text, voice, speed)
+    except Exception:
+        return engine.speak(text, voice, speed)
+
+
+def warm_up(engine):
+    _twice(engine, "The voice is ready.", DEFAULT_VOICE, 1.0)
+
+
+def reason(error) -> str:
+    text = str(error).strip()
+    return text.splitlines()[0] if text else type(error).__name__
+
+
+class Narrator:
+    """Speaks with the graphics card and moves to the CPU when the card fails."""
+
+    def __init__(self, device="auto", gpu=GpuEngine, cpu=CpuEngine):
+        self._device, self._cpu = device, cpu
+        if device == "cpu":
+            self.engine, self._on_gpu = cpu(), False
+            return
+        self._on_gpu = True
+        try:
+            self.engine = gpu()
+            warm_up(self.engine)
+        except Exception as error:
+            self._fall_back(error)
+
+    @property
+    def name(self):
+        return self.engine.name
+
+    def speak(self, text, voice, speed) -> np.ndarray:
+        if not self._on_gpu:
+            return self.engine.speak(text, voice, speed)
+        try:
+            return _twice(self.engine, text, voice, speed)
+        except Exception as error:
+            self._fall_back(error)
+            return self.engine.speak(text, voice, speed)
+
+    def _fall_back(self, error):
+        if self._device == "gpu":
+            raise VoiceError(f"The graphics card could not be used: {reason(error)}") from error
+        say(f"The graphics card could not be used ({reason(error)}). Continuing on the CPU.")
+        self.engine, self._on_gpu = self._cpu(), False
+
+
+def _model_folder() -> Path:
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    folder = base / "audiobook-maker"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, digest in MODEL_FILES.items():
+        target = folder / name
+        if target.exists():
+            continue
+        say(f"Downloading {name} (first time only)...")
+        partial = target.with_suffix(".part")
+        checksum = hashlib.sha256()
+        with urllib.request.urlopen(MODEL_URL + name) as response, open(partial, "wb") as out:
+            while block := response.read(1 << 20):
+                checksum.update(block)
+                out.write(block)
+        if checksum.hexdigest() != digest:
+            partial.unlink()
+            raise VoiceError(f"The download of {name} was damaged. Please try again.")
+        partial.replace(target)
+    return folder

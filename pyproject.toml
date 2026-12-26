@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audiobook-maker"
+version = "0.1.4"
+description = "Turn an English EPUB into an audiobook with a local AI voice"
+requires-python = ">=3.10,<3.13"
+dependencies = ["beautifulsoup4", "lxml", "numpy", "kokoro-onnx>=0.7"]
+
+[project.optional-dependencies]
+gpu = ["kokoro>=0.9.4"]
+dev = ["pytest"]
+
+[project.scripts]
+audiobook-maker = "audiobook_maker.cli:main"
+
+[tool.setuptools]
+packages = ["audiobook_maker"]
