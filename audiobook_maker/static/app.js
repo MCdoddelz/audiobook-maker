@@ -103,6 +103,7 @@ function status(b) {
   const making = job && job.book === b.id && job.kind === "audiobook";
   if (making && working()) return ["gold", "Being made"];
   if (making && job.state === "failed") return ["bad", "Failed"];
+  if (b.making) return ["warn", "Paused"];
   if (b.audio) return b.changed ? ["warn", "Edited since"] : ["good", "Ready"];
   return ["none", "Not made yet"];
 }
@@ -173,7 +174,7 @@ function flush() {
     saving = saving.then(async () => {
       try {
         const updated = await api("PATCH", save.path, save.changes);
-        if (book && updated.id === book.id) { book = updated; drawFacts(); drawChapters(); }
+        if (book && updated.id === book.id) { book = updated; drawFacts(); drawChapters(); loadEstimate(); }
         if (!pending) $("saved").textContent = "Saved";
       } catch (error) {
         $("saved").textContent = "Not saved";
@@ -215,6 +216,35 @@ function drawBook() {
   drawCast();
   drawPart();
   drawJob();
+  loadEstimate();
+}
+
+// How long the audiobook takes to make, with the voices as they are and with one kind for everyone.
+let estimate = null;
+async function loadEstimate() {
+  const id = book.id, asked = {};
+  loadEstimate.last = asked;
+  if (estimate?.id !== id) estimate = null;
+  if (working(id)) { drawEstimate(); return; }
+  try {
+    const found = await api("GET", `/books/${id}/estimate`);
+    if (loadEstimate.last !== asked || !book || book.id !== id) return;
+    estimate = { id, ...found };
+    drawEstimate();
+    drawJob();
+  } catch { /* the estimate is only extra information */ }
+}
+
+const about = (seconds) => (seconds < 60 ? "under 1 min" : `about ${duration(Math.round(seconds / 60))}`);
+
+function drawEstimate() {
+  $("estimate").hidden = !estimate || Boolean(working(book.id));
+  if ($("estimate").hidden) return;
+  const parts = [`${book.making ? "Left to make" : "Time to make"}: ${about(estimate.seconds)}`];
+  if (estimate.qwen_works) parts.push(`all Qwen: ${about(estimate.qwen)}`);
+  parts.push(`all Kokoro: ${about(estimate.kokoro)}`);
+  $("estimate").textContent = estimate.qwen_used && !estimate.qwen_works
+    ? "The Qwen voices need the graphics card, which is turned off in Settings." : parts.join("  ·  ");
 }
 
 function drawPart() {
@@ -466,12 +496,23 @@ const addPerson = attempt(async () => {
 
 function drawJob() {
   const mine = working(book.id);
-  $("job").hidden = !mine;
+  const paused = book.making && !mine;
+  $("job").hidden = !mine && !paused;
+  $("pause").hidden = Boolean(mine) && job.kind !== "audiobook";
+  $("pause").textContent = paused ? "Resume" : "Pause";
+  $("pause").disabled = Boolean(paused && working());
+  $("make").hidden = Boolean(paused);  // Resume takes its place
   $("make").disabled = Boolean(working());
   $("make").title = working() && !mine ? "The app is working on another book" : "";
   $("find").disabled = Boolean(working());
+  if (paused) {
+    const known = estimate?.id === book.id ? estimate : null;
+    const failed = job && job.book === book.id && job.state === "failed" ? "Stopped by a problem" : "Paused";
+    $("job-text").textContent = failed + (known ? `, ${Math.floor(known.done * 100)}% read, ${about(known.seconds)} left` : "");
+    $("job-bar").value = known ? known.done : 0;
+  }
   if (!mine) return;
-  const share = job.total ? job.done / job.total : 0;
+  const share = job.total ? (job.before + job.done) / (job.before + job.total) : 0;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
   $("job-text").textContent = {
@@ -482,10 +523,13 @@ function drawJob() {
     reading: `Reading ${job.chapter}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
   }[job.state];
+  if (ending === job.kind) $("job-text").textContent = "Stopping…";
+  else if (ending === "pause") $("job-text").textContent = "Finishing the current sentences, then pausing…";
   if (["starting", "loading"].includes(job.state)) $("job-bar").removeAttribute("value");
   else $("job-bar").value = share;
 }
 
+let ending = "";  // what the running job was asked: to pause, or to stop (then this is the kind of job)
 let engine = {};
 async function poll() {
   try {
@@ -495,6 +539,7 @@ async function poll() {
     if (state.engine.notice && state.engine.notice !== engine.notice) complain(new Error(state.engine.notice));
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
+    if (!working()) ending = "";
     const ended = before && job && before.state !== job.state && !working();
     if (ended && job.state === "failed") complain(new Error(job.kind === "cast" ? job.error : `The audiobook could not be made: ${job.error}`));
     if (ended && book && book.id === job.book) {
@@ -608,15 +653,32 @@ async function start() {
   $("remove").onclick = attempt(async () => {
     if (await removeBook(book)) location.hash = "#/";
   });
-  $("make").onclick = attempt(async () => {
+  const make = async () => {
     await flush();
     await api("POST", `/books/${book.id}/make`);
     job = (await api("GET", "/state")).job;
     drawBook();
+  };
+  $("make").onclick = attempt(make);
+  $("pause").onclick = attempt(async () => {
+    if (!working(book.id)) { await make(); return; }
+    ending = "pause";
+    drawJob();
+    await api("POST", "/pause");
   });
   $("stop").onclick = attempt(async () => {
-    $("job-text").textContent = "Stopping…";
-    await api("POST", "/stop");
+    const id = book.id;
+    if (!working(id) || job.kind === "audiobook") {
+      if (!(await ask("Stop making this audiobook? What was read so far is thrown away. To continue later, use Pause.", "Stop"))) return;
+      if (working(id)) ending = "audiobook";
+      await api("POST", `/books/${id}/stop`);
+    } else {
+      ending = "cast";
+      await api("POST", "/stop");
+    }
+    if (!book || book.id !== id) return;
+    book = await api("GET", `/books/${id}`);
+    drawBook();
   });
 
   const audio = $("audio");

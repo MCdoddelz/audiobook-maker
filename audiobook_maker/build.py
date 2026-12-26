@@ -14,6 +14,7 @@ from .voices import SAMPLE_RATE, kind
 AAC_FRAME = 1024
 QWEN_AT_ONCE = 16
 QWEN_WINDOW = 8 * QWEN_AT_ONCE
+PIECE_EFFORT = 20  # the fixed cost of a piece, in characters
 LOUDNESS = ["-af", "loudnorm=I=-18:TP=-2:LRA=11", "-ar", str(SAMPLE_RATE)]
 
 
@@ -41,7 +42,24 @@ def _piece_path(work: Path, text, voice, speed) -> Path:
     return work / f"{key}.wav"
 
 
-def _batches(todo):
+def missing(plans, speed, work: Path) -> list[tuple]:
+    """The pieces that still have to be read, once each, as (path, text, voice, chapter number)."""
+    finished = {path.name for path in work.iterdir()} if work.is_dir() else set()
+    todo = {}
+    for number, pieces in enumerate(plans, 1):
+        for text, voice, _ in pieces:
+            path = _piece_path(work, text, voice, speed)
+            if path.name not in finished:
+                todo.setdefault(path, (path, text, voice, number))
+    return list(todo.values())
+
+
+def effort(batch) -> int:
+    """How much work a batch is. Pieces read together take about as long as the longest one."""
+    return max(len(text) for _, text, *_ in batch) + PIECE_EFFORT
+
+
+def batches(todo):
     """Group the pieces that are read together: many for Qwen, one for Kokoro.
 
     Qwen takes as long as the longest piece of a batch, so each stretch of the book is sorted by length.
@@ -53,27 +71,22 @@ def _batches(todo):
         yield from (qwen[at:at + QWEN_AT_ONCE] for at in range(0, len(qwen), QWEN_AT_ONCE))
 
 
-def generate(plans, narrator, speed, work: Path, progress) -> list[Path]:
+def generate(plans, narrator, speed, work: Path, progress, cost=effort) -> list[Path]:
     """Return one WAV per chapter. Finished pieces are kept, so a stopped job resumes.
 
     A plan is a list of (text, voice, seconds of silence after it), from pieces.plan.
-    progress(done, total, chapter number) is called as pieces finish, counting only text that
-    still had to be read. It may raise to stop the job.
+    progress(done, total, chapter number) is called as pieces finish, counting only what still had
+    to be read, measured by cost(batch). It may raise to stop the job.
     """
     work.mkdir(parents=True, exist_ok=True)
-    todo = {}
-    for number, pieces in enumerate(plans, 1):
-        for text, voice, _ in pieces:
-            path = _piece_path(work, text, voice, speed)
-            if path not in todo and not path.exists():
-                todo[path] = (path, text, voice, number)
-    done, total, chapter, results = 0, sum(len(text) for _, text, _, _ in todo.values()), 1, []
+    todo = list(batches(missing(plans, speed, work)))
+    done, total, chapter, results = 0, sum(map(cost, todo)), 1, []
     progress(0, total, 1)
-    for batch in _batches(list(todo.values())):
+    for batch in todo:
         sounds = narrator.speak_many([(text, voice) for _, text, voice, _ in batch], speed)
         for (path, *_), sound in zip(batch, sounds):
             write_wav(path, sound)
-        done += sum(len(text) for _, text, _, _ in batch)
+        done += cost(batch)
         chapter = max(chapter, min(number for *_, number in batch))
         progress(done, total, chapter)
     for number, pieces in enumerate(plans, 1):

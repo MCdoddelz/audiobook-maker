@@ -48,7 +48,7 @@ def add(web):
 def finish(web):
     for _ in range(200):
         state = web.get("/api/state").json["job"]
-        if state["state"] in ("done", "failed", "stopped"):
+        if state["state"] in ("done", "failed", "stopped", "paused"):
             return state
         time.sleep(0.05)
     raise AssertionError("the job did not end")

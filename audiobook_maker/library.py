@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from .voices import DEFAULT_VOICE, ENGLISH_VOICES, QWEN_VOICES, data_folder
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
+MEASURED_LIMIT = 20000  # units of effort
 
 
 class Invalid(Exception):
@@ -153,6 +155,22 @@ class Library:
             _apply(settings, changes, SETTINGS)
             _write_json(self.root / "settings.json", settings)
             return settings
+
+    # Reading speed, for the estimates
+
+    def measured(self) -> dict:
+        path = self.root / "speed.json"
+        return _read_json(path) if path.exists() else {}
+
+    def measure(self, key: str, effort: float, seconds: float, no_gpu: bool):
+        """Remember how long reading took. Newer measurements count more than older ones."""
+        with self._lock:
+            measured = self.measured()
+            before = measured.get(key, (0, 0))
+            keep = min(1, MEASURED_LIMIT / before[0]) if before[0] else 0
+            measured[key] = (before[0] * keep + effort, before[1] * keep + seconds)
+            measured["no_gpu"] = no_gpu
+            _write_json(self.root / "speed.json", measured)
 
     # Books
 
@@ -307,7 +325,22 @@ class Library:
         return chapters[number]
 
     def finished(self, book_id, audio: Path, made_from: str):
-        self._change(book_id, lambda book: book.update(audio=str(audio), made_from=made_from))
+        self._change(book_id, lambda book: book.update(audio=str(audio), made_from=made_from, making=None))
+
+    def begin(self, book_id):
+        """Mark the audiobook as being made. The mark stays when the job is paused or the app is closed."""
+        self._change(book_id, lambda book: book.update(making=book.get("making") or time.time()))
+
+    def give_up(self, book_id):
+        """Forget an unfinished audiobook, and delete the speech that was read for it."""
+        def change(book):
+            began, book["making"] = book.get("making"), None
+            folder = self.speech_folder(book_id)
+            if began and folder.is_dir():
+                for path in folder.iterdir():
+                    if path.stat().st_mtime >= began - 1:
+                        path.unlink()
+        self._change(book_id, change)
 
     def remove(self, book_id, with_audio=False):
         """Forget the book. The finished audiobook stays in the output folder unless with_audio is set."""

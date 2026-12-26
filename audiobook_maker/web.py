@@ -31,6 +31,7 @@ def _summary(library, book_id, book):
             "minutes": round(included / WORDS_PER_MINUTE / book["speed"]),
             "cover": (library.folder(book_id) / "cover").exists(),
             "audio": str(audio) if audio else None,
+            "making": bool(book.get("making")),
             "changed": bool(audio) and book["made_from"] != fingerprint(book)}
 
 
@@ -210,6 +211,20 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.post("/api/books/<book_id>/make")
     def make(book_id):
         studio.start(book_id)
+        return "", 204
+
+    @app.get("/api/books/<book_id>/estimate")
+    def estimate(book_id):
+        return jsonify(studio.estimate(book_id))
+
+    @app.post("/api/books/<book_id>/stop")
+    def give_up(book_id):
+        studio.give_up(book_id)
+        return "", 204
+
+    @app.post("/api/pause")
+    def pause():
+        studio.pause()
         return "", 204
 
     @app.post("/api/stop")

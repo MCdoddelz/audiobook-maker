@@ -22,6 +22,8 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 - Add an EPUB or PDF with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
+- Under the title, the app estimates how long the audiobook takes to make: as it is, with all Qwen voices, and with all Kokoro voices. The first estimates are rough; the app then learns the speed of your computer.
+- **Pause** keeps what was read and frees the graphics card, usually within 15 seconds. **Resume** continues, also after you closed the app or restarted the computer. **Stop** throws the unfinished audiobook away.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.

@@ -15,6 +15,7 @@ import numpy as np
 from . import build
 from .book import Book
 from .cast import new_person, voice_of
+from .estimate import Clock, estimate
 from .library import Invalid, Library, chapter_plan, to_chapter
 from .people import Ollama, find_people
 from .speakers import SpeakerModel, attribute
@@ -39,6 +40,25 @@ def fingerprint(book: dict) -> str:
     return hashlib.sha256(json.dumps(content).encode()).hexdigest()
 
 
+class _Timed:
+    """Passes pieces to the studio and measures how fast each kind of voice reads them."""
+
+    def __init__(self, studio, clock):
+        self._studio, self._clock = studio, clock
+        self.measured = {}
+
+    def speak_many(self, pieces, speed):
+        began = time.monotonic()
+        sounds = self._studio.speak_many(pieces, speed)
+        key = self._clock.key(pieces[0][1])
+        if key in self.measured:
+            self.measured[key][0] += build.effort([(None, *piece) for piece in pieces])
+            self.measured[key][1] += time.monotonic() - began
+        else:
+            self.measured[key] = [0, 0]  # the first request also loads the voice, so it does not count
+        return sounds
+
+
 class Studio:
     def __init__(self, library: Library, narrator=Narrator, ollama=Ollama, speakers=SpeakerModel):
         self._library, self._make_narrator = library, narrator
@@ -47,6 +67,7 @@ class Studio:
         self._voice_lock = threading.Lock()  # the engine speaks one piece at a time
         self._job_lock = threading.Lock()
         self._stop = threading.Event()
+        self._give_up = False  # whether stopping also throws away what was read
         self.job: dict | None = None
 
     # The voice engine
@@ -95,26 +116,44 @@ class Studio:
         if self.busy():
             raise Invalid("The app is still working on another task. Wait for it, or stop it first.")
         self._stop.clear()
+        self._give_up = False
         self.job = {"book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
-                    "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False}
+                    "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False, "before": 0}
         threading.Thread(target=self._run, args=(work, book_id, *arguments), daemon=True).start()
 
-    def stop(self):
+    def pause(self):
+        """Stop reading, keep what was read, and give back the graphics card."""
         self._stop.set()
 
+    def stop(self):
+        self._give_up = True
+        self._stop.set()
+
+    def give_up(self, book_id):
+        """Stop making this audiobook, also when it is paused."""
+        with self._job_lock:
+            if self.busy() and self.job["book"] == book_id:
+                self.stop()
+            else:
+                self._library.give_up(book_id)
+
     def _run(self, work, *arguments):
+        end = {"state": "done"}
         try:
             work(*arguments)
-            self.job["state"] = "done"
         except _Stopped:
-            self.job["state"] = "stopped"
+            end["state"] = "stopped" if self._give_up or self.job["kind"] == "cast" else "paused"
         except Exception as error:
-            self.job.update(state="failed", error=reason(error))
-        finally:
-            with self._voice_lock:
-                if self._narrator:
-                    self._narrator.rest()
-            _free_memory()
+            end = {"state": "failed", "error": reason(error)}
+        with self._voice_lock:
+            if end["state"] == "done" and self._narrator:
+                self._narrator.rest()
+            else:
+                self._narrator = None
+        _free_memory()
+        if end["state"] == "stopped" and self.job["kind"] == "audiobook":
+            self._library.give_up(self.job["book"])
+        self.job.update(end)
 
     def _progress(self, state):
         """Return a function that reports progress and the time left, and stops the job when asked to."""
@@ -128,6 +167,8 @@ class Studio:
                 # The voice still has to load before it reads its first piece.
                 job.update(total=total, done=0, state="starting" if state == "reading" else state)
                 return
+            if state == "reading":  # counted in seconds, so there is an estimate from the start
+                job["seconds_left"] = round(total - done)
             # Time from the first finished piece, so loading a model does not distort the estimate.
             began = began or (time.monotonic(), done)
             if done > began[1]:
@@ -137,6 +178,14 @@ class Studio:
         return progress
 
     # Audiobooks
+
+    def _clock(self) -> Clock:
+        return Clock(self._library.measured(), self._library.settings()["device"])
+
+    def estimate(self, book_id: str) -> dict:
+        settings = self._library.settings()
+        found = estimate(self._library.get(book_id), self._library.speech_folder(book_id), self._clock(), settings["mp3"])
+        return {**found, "qwen_works": settings["device"] != "cpu"}
 
     def start(self, book_id: str):
         with self._job_lock:
@@ -160,11 +209,22 @@ class Studio:
             job.update(done=done, total=total)
 
         work = self._library.speech_folder(book_id)
+        clock = self._clock()
+        self._library.begin(book_id)
+        job["before"] = (clock.reading(plans, book["speed"], work / "nothing read yet")
+                         - clock.reading(plans, book["speed"], work))
         cover = work.parent / "cover"
         details = Book(book["title"], book["author"], list(chapters), cover.read_bytes() if cover.exists() else None)
-        wavs = build.generate(plans, self, book["speed"], work,
-                              lambda done, total, number: reading(done, total, chapter=chapters[number - 1].title))
-        job.update(state="writing", seconds_left=None, done=0, total=len(chapters))
+        timed = _Timed(self, clock)
+        try:
+            wavs = build.generate(plans, timed, book["speed"], work,
+                                  lambda done, total, number: reading(done, total, chapter=chapters[number - 1].title),
+                                  clock.cost)
+        finally:
+            for key, (effort, seconds) in timed.measured.items():
+                if effort:
+                    self._library.measure(key, effort, seconds, bool(self.engine()["notice"]))
+        job.update(state="writing", seconds_left=None, before=0, done=0, total=len(chapters))
         output = self._library.output_path(book_id, build.safe_name(book["title"]))
         build.write_m4b(details, chapters, wavs, output, work, writing)
         if settings["mp3"]:

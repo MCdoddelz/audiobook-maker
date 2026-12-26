@@ -34,6 +34,7 @@
       <input id="title" class="title" aria-label="Title" spellcheck="false">
       <input id="author" class="author" aria-label="Author" spellcheck="false">
       <p id="facts" class="muted"></p>
+      <p id="estimate" class="muted"></p>
     </div>
     <div class="voice">
       <label>Narrator <select id="voice"></select></label>
@@ -43,7 +44,7 @@
   </section>
 
   <section id="job" class="panel job" hidden>
-    <div class="row"><span id="job-text"></span><button id="stop">Stop</button></div>
+    <div class="row"><span id="job-text"></span><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <progress id="job-bar" max="1"></progress>
   </section>
 
