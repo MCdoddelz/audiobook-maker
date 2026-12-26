@@ -30,8 +30,8 @@ def _speed(value: str) -> float:
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB into an audiobook.")
-    parser.add_argument("book", nargs="?", type=Path, help="the EPUB file")
+    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB into an audiobook. Without a book, it opens the browser screen.")
+    parser.add_argument("book", nargs="?", type=Path, help="the EPUB file; leave it out to open the browser screen")
     parser.add_argument("--list", action="store_true", help="show the chapters and stop")
     parser.add_argument("--chapters", type=_numbers, metavar="3-10,12", help="read only these chapters")
     parser.add_argument("--voice", default=voices.DEFAULT_VOICE, choices=voices.ENGLISH_VOICES, metavar="NAME",
@@ -43,6 +43,7 @@ def _parser():
     parser.add_argument("--output", type=Path, help="where to write the audiobook")
     parser.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto",
                         help="auto uses the graphics card and falls back to the CPU")
+    parser.add_argument("--port", type=int, default=8765, help="port of the browser screen, default 8765")
     parser.add_argument("--check", action="store_true", help="test the graphics card and the CPU and compare their speed, then stop")
     return parser
 
@@ -82,7 +83,21 @@ def _check(device):
         raise voices.VoiceError("No voice engine works on this computer.")
 
 
-def _run(options, parser):
+def _progress(chapters):
+    started, shown = time.monotonic(), 0
+
+    def show(done, total, number):
+        nonlocal shown
+        if number == shown:
+            return
+        shown = number
+        left = (time.monotonic() - started) / done * (total - done) if done else 0
+        note = f" (about {left / 60:.0f} min left)" if left >= 30 else ""
+        voices.say(f"[{number}/{len(chapters)}] {chapters[number - 1].title}{note}")
+    return show
+
+
+def _run(options):
     if options.voices:
         print("af/am = American female/male, bf/bm = British female/male\n" + "\n".join(voices.ENGLISH_VOICES))
         return
@@ -90,7 +105,9 @@ def _run(options, parser):
         _check(options.device)
         return
     if options.book is None:
-        parser.error("name an EPUB file")
+        from .web import serve
+        serve(options.port)
+        return
     if not options.book.is_file():
         raise BookError(f"{options.book} was not found.")
 
@@ -119,12 +136,12 @@ def _run(options, parser):
         longest = max(chapters, key=lambda c: c.words)
         audio = [narrator.speak(text, options.voice, options.speed) for text, _ in split(longest.paragraphs)[:4]]
         output = options.output or options.book.with_name(f"{name} - {options.voice} sample.wav")
-        build._write_wav(output, build.np.concatenate(audio))
+        build.write_wav(output, build.np.concatenate(audio))
         print(output)
         return
 
     work = output.with_name(f".{output.stem}-pieces")
-    wavs = build.generate(chapters, narrator, options.voice, options.speed, work)
+    wavs = build.generate(chapters, narrator, options.voice, options.speed, work, _progress(chapters))
     voices.say("Writing the audiobook...")
     build.write_m4b(book, chapters, wavs, output, work)
     if options.mp3:
@@ -134,9 +151,8 @@ def _run(options, parser):
 
 
 def main(arguments=None) -> int:
-    parser = _parser()
     try:
-        _run(parser.parse_args(arguments), parser)
+        _run(_parser().parse_args(arguments))
     except (BookError, build.BuildError, voices.VoiceError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

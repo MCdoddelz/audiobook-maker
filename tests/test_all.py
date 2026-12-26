@@ -124,9 +124,9 @@ def test_damaged_audio_is_refused():
 def test_book_resumes_and_has_chapters(tmp_path):
     book = read_epub(make_epub(tmp_path / "b.epub"))
     engine, work, out = Fake(), tmp_path / "w", tmp_path / "it's.m4b"
-    build.generate(book.chapters, engine, "af_heart", 1.0, work)
+    build.generate(book.chapters, engine, "af_heart", 1.0, work, lambda *_: None)
     calls = engine.calls
-    wavs = build.generate(book.chapters, engine, "af_heart", 1.0, work)
+    wavs = build.generate(book.chapters, engine, "af_heart", 1.0, work, lambda *_: None)
     assert engine.calls == calls
     build.write_m4b(book, book.chapters, wavs, out, work)
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-of", "json", "-show_chapters", "-show_format", str(out)]))

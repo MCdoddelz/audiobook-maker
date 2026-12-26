@@ -13,19 +13,29 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and ffmpe
 
 The installer ends with a speed test of the graphics card and the CPU.
 
+## Use
+
+    .venv/bin/audiobook-maker
+
+This opens the app in your browser, at http://localhost:8765. Leave the terminal open while you use it.
+
+- Add an EPUB with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
+- Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
+- Listen reads the text you have selected, or from the cursor, in the chosen voice.
+- After an edit, making the audiobook again only reads the sentences that changed.
+
+Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
+
 ## Update
 
     git pull
+    uv pip install --python .venv/bin/python -e .
 
-Run `./install.sh` again only when an update says so. It replaces the `.venv` folder and leaves your books alone.
-
-## Use
+## Use from the terminal
 
     .venv/bin/audiobook-maker book.epub --list       # see the chapters
     .venv/bin/audiobook-maker book.epub --sample     # hear a short sample from the book
     .venv/bin/audiobook-maker book.epub              # make the whole audiobook (M4B)
-
-Try it with the short story in `examples/test-book.epub`.
 
 | Option | Does |
 | --- | --- |
@@ -36,8 +46,7 @@ Try it with the short story in `examples/test-book.epub`.
 | `--device cpu` | skips the graphics card |
 | `--check` | tests the voice engine and its speed |
 
-Contents, index, notes and copyright pages are skipped unless you choose them. If a run stops, repeat the same command
-and it continues where it was.
+If a run stops, repeat the same command and it continues where it was.
 
 ## When the graphics card is not used
 

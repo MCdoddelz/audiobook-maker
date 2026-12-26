@@ -1,0 +1,180 @@
+"""The browser screen. It only answers this computer."""
+import errno
+import logging
+import tempfile
+import threading
+import webbrowser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from flask import Flask, Response, jsonify, request, send_file
+from werkzeug.exceptions import HTTPException
+from werkzeug.serving import make_server
+
+from .epub import BookError
+from .library import Invalid, Library, words
+from .studio import Studio, audio_file, fingerprint
+from .voices import ENGLISH_VOICES, VoiceError, say
+
+WORDS_PER_MINUTE = 165
+
+
+def _summary(library, book_id, book):
+    audio = audio_file(book)
+    included = sum(words(c["text"]) for c in book["chapters"] if c["include"])
+    return {"id": book_id, "title": book["title"], "author": book["author"], "voice": book["voice"],
+            "speed": book["speed"], "words": included,
+            "minutes": round(included / WORDS_PER_MINUTE / book["speed"]),
+            "cover": (library.folder(book_id) / "cover").exists(),
+            "audio": str(audio) if audio else None,
+            "changed": bool(audio) and book["made_from"] != fingerprint(book)}
+
+
+def _full(library, book_id, book):
+    chapters = [{"title": c["title"], "include": c["include"], "words": words(c["text"])} for c in book["chapters"]]
+    return {**_summary(library, book_id, book), "chapters": chapters}
+
+
+def create_app(library: Library, studio: Studio) -> Flask:
+    app = Flask(__name__, static_folder="static", static_url_path="/static")
+    app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
+
+    @app.before_request
+    def only_this_computer():
+        # Stops other websites open in the same browser from reaching the app.
+        if urlsplit(f"//{request.host}").hostname not in ("127.0.0.1", "localhost"):
+            return jsonify(error="Open the app through localhost."), 403
+        origin = request.headers.get("Origin")
+        if request.method != "GET" and origin and urlsplit(origin).netloc != request.host:
+            return jsonify(error="This request came from another website."), 403
+
+    @app.errorhandler(Invalid)
+    @app.errorhandler(BookError)
+    @app.errorhandler(VoiceError)
+    def explain(error):
+        return jsonify(error=str(error)), 400
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        return jsonify(error=error.description), error.code
+
+    @app.get("/")
+    def index():
+        return app.send_static_file("index.html")
+
+    @app.get("/api/state")
+    def state():
+        return jsonify(job=studio.job, engine=studio.engine())
+
+    @app.get("/api/voices")
+    def voices():
+        return jsonify(ENGLISH_VOICES)
+
+    @app.get("/api/settings")
+    def settings():
+        return jsonify(library.settings())
+
+    @app.patch("/api/settings")
+    def change_settings():
+        return jsonify(library.change_settings(request.get_json()))
+
+    @app.get("/api/books")
+    def books():
+        return jsonify([_summary(library, i, library.get(i)) for i in library.ids()])
+
+    @app.post("/api/books")
+    def add_book():
+        upload = request.files.get("book")
+        if upload is None:
+            raise Invalid("Choose an EPUB file.")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "book.epub"
+            upload.save(path)
+            try:
+                book_id = library.add(path)
+            except BookError as error:
+                raise BookError(str(error).replace(str(path), upload.filename or "The file")) from None
+        return jsonify(id=book_id)
+
+    @app.get("/api/books/<book_id>")
+    def book(book_id):
+        return jsonify(_full(library, book_id, library.get(book_id)))
+
+    @app.patch("/api/books/<book_id>")
+    def change_book(book_id):
+        return jsonify(_full(library, book_id, library.change_book(book_id, request.get_json())))
+
+    @app.delete("/api/books/<book_id>")
+    def remove_book(book_id):
+        if studio.busy() and studio.job["book"] == book_id:
+            raise Invalid("This audiobook is being made. Stop it first.")
+        library.remove(book_id)
+        return "", 204
+
+    @app.get("/api/books/<book_id>/cover")
+    def cover(book_id):
+        path = library.folder(book_id) / "cover"
+        if not path.exists():
+            raise Invalid("This book has no cover.")
+        with open(path, "rb") as image:
+            png = image.read(4) == b"\x89PNG"
+        return send_file(path, mimetype="image/png" if png else "image/jpeg")
+
+    @app.get("/api/books/<book_id>/chapters/<int:number>")
+    def chapter(book_id, number):
+        chapters = library.get(book_id)["chapters"]
+        return jsonify(library.chapter(chapters, number))
+
+    @app.patch("/api/books/<book_id>/chapters/<int:number>")
+    def change_chapter(book_id, number):
+        return jsonify(_full(library, book_id, library.change_chapter(book_id, number, request.get_json())))
+
+    @app.post("/api/books/<book_id>/chapters/<int:number>/restore")
+    def restore_chapter(book_id, number):
+        return jsonify(_full(library, book_id, library.restore_chapter(book_id, number)))
+
+    @app.patch("/api/books/<book_id>/chapters")
+    def include_all(book_id):
+        return jsonify(_full(library, book_id, library.include_all(book_id, request.get_json().get("include"))))
+
+    @app.post("/api/books/<book_id>/sample")
+    def sample(book_id):
+        book = library.get(book_id)
+        audio = studio.sample(str(request.get_json().get("text", "")), book["voice"], book["speed"])
+        return Response(audio, mimetype="audio/wav")
+
+    @app.post("/api/books/<book_id>/make")
+    def make(book_id):
+        studio.start(book_id)
+        return "", 204
+
+    @app.post("/api/stop")
+    def stop():
+        studio.stop()
+        return "", 204
+
+    @app.get("/api/books/<book_id>/audio")
+    def audio(book_id):
+        path = audio_file(library.get(book_id))
+        if path is None:
+            raise Invalid("The audiobook file is gone. Make it again.")
+        return send_file(path, mimetype="audio/mp4", conditional=True,
+                         as_attachment="download" in request.args, download_name=path.name)
+
+    return app
+
+
+def serve(port: int):
+    library = Library()
+    address = f"http://localhost:{port}"
+    try:
+        server = make_server("127.0.0.1", port, create_app(library, Studio(library)), threaded=True)
+    except (OSError, SystemExit) as error:
+        if isinstance(error, OSError) and error.errno != errno.EADDRINUSE:
+            raise
+        raise VoiceError(f"Port {port} is in use. If the app is already running, open {address}. "
+                         f"Otherwise choose another port with --port.") from None
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    say(f"Audiobook Maker is running at {address}\nLeave this window open. Press Ctrl+C to stop.")
+    threading.Timer(0.5, webbrowser.open, [address]).start()
+    server.serve_forever()

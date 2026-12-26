@@ -120,6 +120,7 @@ class Narrator:
 
     def __init__(self, device="auto", gpu=GpuEngine, cpu=CpuEngine):
         self._device, self._cpu = device, cpu
+        self.notice = None  # why the graphics card is not used
         if device == "cpu":
             self.engine, self._on_gpu = cpu(), False
             return
@@ -146,14 +147,20 @@ class Narrator:
     def _fall_back(self, error):
         if self._device == "gpu":
             raise VoiceError(f"The graphics card could not be used: {reason(error)}") from error
-        say(f"The graphics card could not be used ({reason(error)}). Continuing on the CPU.")
+        self.notice = f"The graphics card could not be used ({reason(error)}). Continuing on the CPU."
+        say(self.notice)
         self.engine, self._on_gpu = self._cpu(), False
 
 
-def _model_folder() -> Path:
+def data_folder() -> Path:
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     folder = base / "audiobook-maker"
     folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _model_folder() -> Path:
+    folder = data_folder()
     for name, digest in MODEL_FILES.items():
         target = folder / name
         if target.exists():

@@ -44,4 +44,4 @@ fi
 echo
 echo "Testing the voice (the first run downloads the voice model)..."
 .venv/bin/audiobook-maker --check
-echo "Done. Try: .venv/bin/audiobook-maker book.epub --sample"
+echo "Done. Start the app with: .venv/bin/audiobook-maker"
