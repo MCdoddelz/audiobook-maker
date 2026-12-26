@@ -8,11 +8,11 @@ import uuid
 from pathlib import Path
 
 from .book import Chapter, read_book
-from .cast import free_voice, new_person, suggest, voice_of
+from .cast import VOICES, change_all, free_voice, new_person, suggest, voice_of
 from .people import DEFAULT_MODEL
 from .pieces import plan
 from .speech import NARRATOR, follow_edit, quotes
-from .voices import DEFAULT_VOICE, ENGLISH_VOICES, data_folder
+from .voices import DEFAULT_VOICE, ENGLISH_VOICES, QWEN_VOICES, data_folder
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
@@ -22,8 +22,8 @@ class Invalid(Exception):
     """The request cannot be carried out; the message says why."""
 
 
-def _voice(value):
-    if value not in ENGLISH_VOICES:
+def valid_voice(value):
+    if value not in ENGLISH_VOICES and value not in QWEN_VOICES:
         raise Invalid("That voice does not exist.")
     return value
 
@@ -53,7 +53,7 @@ def _gender(value):
 
 
 def _own_voice(value):
-    return None if value is None else _voice(value)
+    return None if value is None else valid_voice(value)
 
 
 def _line(value):
@@ -81,9 +81,9 @@ def _folder(value):
     return value.strip()
 
 
-SETTINGS = {"voice": _voice, "female": _voice, "male": _voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag,
+SETTINGS = {"voice": valid_voice, "female": valid_voice, "male": valid_voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag,
             "keep_speech": _flag, "output_folder": _folder}
-BOOK_FIELDS = {"title": _line, "author": _line, "voice": _voice, "female": _voice, "male": _voice,
+BOOK_FIELDS = {"title": _line, "author": _line, "voice": valid_voice, "female": valid_voice, "male": valid_voice,
                "speed": _speed}
 CHAPTER_FIELDS = {"title": _line, "text": _text, "include": _flag}
 PERSON_FIELDS = {"name": _line, "gender": _gender, "main": _flag, "voice": _own_voice}
@@ -248,8 +248,14 @@ class Library:
             if "name" not in person:
                 raise Invalid("Write the name of the character.")
             used = {book["voice"], book["female"], book["male"], *(p["voice"] for p in book["cast"] if p["main"])}
-            new_person(book["cast"], **person, main=True, voice=free_voice(person["gender"], used))
+            new_person(book["cast"], **person, main=True, voice=free_voice(book, person["gender"], used))
         return self._change(book_id, change)
+
+    def change_voices(self, book_id, wanted) -> dict:
+        """Switch every voice of the book to Kokoro or to Qwen."""
+        if wanted not in VOICES:
+            raise Invalid("Choose Kokoro or Qwen.")
+        return self._change(book_id, lambda book: change_all(book, wanted))
 
     def change_person(self, book_id, number, changes) -> dict:
         def change(book):

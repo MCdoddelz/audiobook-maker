@@ -12,12 +12,12 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
 from .book import BookError
-from .cast import BEST, RECOMMENDED
-from .library import Invalid, Library, chapter_plan, example_line, words
+from .cast import BEST, QWEN, RECOMMENDED
+from .library import Invalid, Library, chapter_plan, example_line, valid_voice, words
 from .people import Ollama, OllamaError
 from .speech import lines_by_speaker, quotes
 from .studio import Studio, audio_file, fingerprint
-from .voices import ENGLISH_VOICES, VoiceError, say
+from .voices import VoiceError, label, say
 
 WORDS_PER_MINUTE = 165
 EXAMPLE = "This is how I sound when I read a line from your book."
@@ -85,8 +85,12 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/voices")
     def voices():
-        return jsonify([{"gender": gender, "recommended": best[:RECOMMENDED[gender]], "other": best[RECOMMENDED[gender]:]}
-                        for gender, best in BEST.items()])
+        def group(name, gender, chosen):
+            return {"name": name, "gender": gender, "voices": [[voice, label(voice)] for voice in chosen]}
+        return jsonify([
+            *(group(f"Qwen, {gender} (more natural)", gender, QWEN[gender]) for gender in QWEN),
+            *(group(f"Kokoro, {gender}, recommended (faster)", gender, best[:RECOMMENDED[gender]]) for gender, best in BEST.items()),
+            *(group(f"Kokoro, {gender}, other", gender, best[RECOMMENDED[gender]:]) for gender, best in BEST.items())])
 
     @app.get("/api/ollama")
     def ollama():
@@ -167,15 +171,17 @@ def create_app(library: Library, studio: Studio) -> Flask:
         book = library.get(book_id)
         wanted = request.get_json()
         if "voice" in wanted:  # try a voice, with a line of the character it is meant for
-            if wanted["voice"] not in ENGLISH_VOICES:
-                raise Invalid("That voice does not exist.")
-            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, wanted["voice"], 0)]
+            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, valid_voice(wanted["voice"]), 0)]
         else:
             start, end = wanted.get("start"), wanted.get("end")
             if not isinstance(start, int) or not isinstance(end, int) or start < 0:
                 raise Invalid("There is no text to read here.")
             pieces = chapter_plan(book, library.chapter(book["chapters"], wanted.get("chapter", -1)), start, end)
         return Response(studio.sample(pieces, book["speed"]), mimetype="audio/wav")
+
+    @app.post("/api/books/<book_id>/voices")
+    def change_voices(book_id):
+        return jsonify(_full(library, book_id, library.change_voices(book_id, request.get_json().get("kind"))))
 
     @app.post("/api/books/<book_id>/cast/find")
     def find_cast(book_id):

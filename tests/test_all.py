@@ -118,16 +118,17 @@ def test_gpu_only_does_not_fall_back():
 def test_damaged_audio_is_refused():
     for bad in ([], np.zeros(10), [np.nan, 1]):
         with pytest.raises(voices.VoiceError):
-            voices._checked(bad)
+            voices.checked(bad)
 
 
 def test_book_resumes_and_has_chapters(tmp_path):
     book = read_epub(make_epub(tmp_path / "b.epub"))
     engine, work, out = Fake(), tmp_path / "w", tmp_path / "it's.m4b"
     plans = [plan("\n".join(c.paragraphs), "af_heart") for c in book.chapters]
-    build.generate(plans, engine, 1.0, work, lambda *_: None)
+    narrator = voices.Narrator("cpu", cpu=lambda: engine)
+    build.generate(plans, narrator, 1.0, work, lambda *_: None)
     calls = engine.calls
-    wavs = build.generate(plans, engine, 1.0, work, lambda *_: None)
+    wavs = build.generate(plans, narrator, 1.0, work, lambda *_: None)
     assert engine.calls == calls
     build.write_m4b(book, book.chapters, wavs, out, work)
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-of", "json", "-show_chapters", "-show_format", str(out)]))

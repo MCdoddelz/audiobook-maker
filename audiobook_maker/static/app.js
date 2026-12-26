@@ -2,13 +2,12 @@
 
 const $ = (id) => document.getElementById(id);
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5];
-const ACCENTS = { af: "American, female", am: "American, male", bf: "British, female", bm: "British, male" };
 
 let book = null;      // the open book
 let current = 0;      // the open chapter
 let job = null;
 let sample = null;    // the sample that is playing
-let voices = [];      // the female and the male voices, each with the recommended ones apart
+let voices = [];      // groups of voices: Qwen and Kokoro, female and male
 let chapter = null;   // the open chapter as the speakers view shows it
 let part = "text";    // the open part of the book page: text or cast
 let speakersShown = false;
@@ -91,14 +90,10 @@ function fill(select, options, value) {
   select.value = value;
 }
 
-// Voices for a menu, the recommended ones first. A menu for a man or a woman starts with all voices that fit.
+// Voices for a menu. A menu for a man or a woman starts with the voices that fit.
 function voiceMenu(gender) {
-  const name = (v) => [v, `${v[3].toUpperCase()}${v.slice(4)} (${ACCENTS[v.slice(0, 2)]})`];
-  const group = (v, kind) => ({ group: `${kind === "other" ? "Other" : "Recommended"} ${v.gender} voices`, options: v[kind].map(name) });
-  const fits = voices.filter((v) => v.gender === gender);
-  const rest = voices.filter((v) => v.gender !== gender);
-  return [...fits.flatMap((v) => [group(v, "recommended"), group(v, "other")]),
-    ...rest.map((v) => group(v, "recommended")), ...rest.map((v) => group(v, "other"))];
+  const fits = voices.filter((group) => group.gender === gender);
+  return [...fits, ...voices.filter((group) => group.gender !== gender)].map((group) => ({ group: group.name, options: group.voices }));
 }
 const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b).map((s) => [s, `${s}×`]);
 
@@ -353,6 +348,9 @@ function drawCast() {
   if (job && job.kind === "cast" && job.book === book.id && job.state === "done") {
     $("cast-facts").textContent += ` Found in ${job.seconds < 90 ? `${job.seconds} seconds` : `${Math.round(job.seconds / 60)} minutes`}${job.ollama ? `, with Ollama on the ${job.ollama}` : ""}.`;
   }
+  const all = $("all-voices");
+  all.value = "";
+  all.onchange = () => change("POST", `/books/${book.id}/voices`, { kind: all.value });
   $("find").textContent = book.cast.length ? "Find again" : "Find characters";
   $("find").className = book.cast.length ? "" : "primary";
   $("find").disabled = Boolean(working());
@@ -477,7 +475,7 @@ function drawJob() {
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
   $("job-text").textContent = {
-    starting: job.kind === "cast" ? "Starting Ollama…" : "Starting the voice…",
+    starting: job.kind === "cast" ? "Starting Ollama…" : job.qwen ? "Starting the voices. The first time, Qwen downloads 4.5 GB…" : "Starting the voice…",
     people: `Reading the book to find the characters${place}${left}`,
     loading: "Loading the model that finds the speakers. The first time, it downloads 1.6 GB…",
     speakers: `Finding out who says each line${place}${left}`,

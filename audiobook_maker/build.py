@@ -9,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .voices import SAMPLE_RATE
-
+from .voices import SAMPLE_RATE, kind
 
 AAC_FRAME = 1024
+QWEN_AT_ONCE = 16
+QWEN_WINDOW = 8 * QWEN_AT_ONCE
 LOUDNESS = ["-af", "loudnorm=I=-18:TP=-2:LRA=11", "-ar", str(SAMPLE_RATE)]
 
 
@@ -40,6 +41,18 @@ def _piece_path(work: Path, text, voice, speed) -> Path:
     return work / f"{key}.wav"
 
 
+def _batches(todo):
+    """Group the pieces that are read together: many for Qwen, one for Kokoro.
+
+    Qwen takes as long as the longest piece of a batch, so each stretch of the book is sorted by length.
+    """
+    for start in range(0, len(todo), QWEN_WINDOW):
+        window = todo[start:start + QWEN_WINDOW]
+        yield from ([piece] for piece in window if kind(piece[2]) != "qwen")
+        qwen = sorted((piece for piece in window if kind(piece[2]) == "qwen"), key=lambda piece: len(piece[1]))
+        yield from (qwen[at:at + QWEN_AT_ONCE] for at in range(0, len(qwen), QWEN_AT_ONCE))
+
+
 def generate(plans, narrator, speed, work: Path, progress) -> list[Path]:
     """Return one WAV per chapter. Finished pieces are kept, so a stopped job resumes.
 
@@ -49,20 +62,21 @@ def generate(plans, narrator, speed, work: Path, progress) -> list[Path]:
     """
     work.mkdir(parents=True, exist_ok=True)
     todo = {}
-    for pieces in plans:
-        for text, voice, _ in pieces:
-            path = _piece_path(work, text, voice, speed)
-            if not path.exists():
-                todo[path] = len(text)
-    done, total, results = 0, sum(todo.values()), []
-    progress(0, total, 1)
     for number, pieces in enumerate(plans, 1):
         for text, voice, _ in pieces:
             path = _piece_path(work, text, voice, speed)
-            if not path.exists():
-                write_wav(path, narrator.speak(text, voice, speed))
-                done += todo[path]
-                progress(done, total, number)
+            if path not in todo and not path.exists():
+                todo[path] = (path, text, voice, number)
+    done, total, chapter, results = 0, sum(len(text) for _, text, _, _ in todo.values()), 1, []
+    progress(0, total, 1)
+    for batch in _batches(list(todo.values())):
+        sounds = narrator.speak_many([(text, voice) for _, text, voice, _ in batch], speed)
+        for (path, *_), sound in zip(batch, sounds):
+            write_wav(path, sound)
+        done += sum(len(text) for _, text, _, _ in batch)
+        chapter = max(chapter, min(number for *_, number in batch))
+        progress(done, total, chapter)
+    for number, pieces in enumerate(plans, 1):
         target = work / f"chapter-{number:03}.wav"
         with wave.open(str(target), "wb") as out:
             out.setnchannels(1)

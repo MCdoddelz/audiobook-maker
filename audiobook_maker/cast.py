@@ -7,8 +7,9 @@ import re
 from collections import Counter
 
 from .speech import lines_by_speaker
+from .voices import QWEN_VOICES, kind
 
-# English voices from best to worst, as graded by the makers of Kokoro:
+# Kokoro voices from best to worst, as graded by the makers of Kokoro:
 # https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md
 # Nicole is graded higher, but whispers, so she comes after the voices that suit most books.
 BEST = {
@@ -17,6 +18,9 @@ BEST = {
     "male": ["am_fenrir", "am_michael", "am_puck", "bm_george", "bm_fable", "bm_lewis", "bm_daniel", "am_echo",
              "am_eric", "am_liam", "am_onyx", "am_adam", "am_santa"],
 }
+# In the order they are given to characters: unusual voices last.
+QWEN = {"female": list(QWEN_VOICES)[:8], "male": list(QWEN_VOICES)[8:]}
+VOICES = {"kokoro": BEST, "qwen": QWEN}
 RECOMMENDED = {"female": 6, "male": 5}  # how many of the best to recommend: women graded C+ or better, men C or better
 MAIN_SHARE = 0.02  # of all lines
 MAIN_CHAPTERS = 3  # fewer in a short book
@@ -48,15 +52,31 @@ def suggest(book, previous=()):
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
             and chapters[person["id"]] >= min(MAIN_CHAPTERS, math.ceil(len(talking) / 4)))
         if person["main"] and not person["storyteller"]:
-            person["voice"] = free_voice(person["gender"], used)
+            person["voice"] = free_voice(book, person["gender"], used)
             used.add(person["voice"])
     book["cast"] = cast
 
 
-def free_voice(gender, used) -> str | None:
-    """The best voice nobody uses yet. None means the narrator's voice."""
-    voices = BEST.get(gender)
-    return next((v for v in voices if v not in used), voices[0]) if voices else None
+def free_voice(book, gender, used) -> str | None:
+    """The best voice nobody uses yet, of the same kind as the standard voice. None means the narrator's voice."""
+    return _free(kind(book[gender]), gender, used) if gender in BEST else None
+
+
+def _free(wanted, gender, used):
+    voices = VOICES[wanted][gender]
+    return next((v for v in voices if v not in used), voices[0])
+
+
+def change_all(book, wanted):
+    """Give the narrator and everyone else a voice of this kind. Voices that already are stay as they are."""
+    people = [p for p in book["cast"] if p["main"] and p["voice"]]
+    places = [(book, "voice"), (book, "female"), (book, "male"), *((p, "voice") for p in people)]
+    used = {place[key] for place, key in places}
+    for place, key in places:
+        if kind(place[key]) != wanted:
+            gender = next(g for g in BEST if any(place[key] in v[g] for v in VOICES.values()))
+            place[key] = _free(wanted, gender, used)
+            used.add(place[key])
 
 
 def voice_of(book, who) -> str:

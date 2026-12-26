@@ -34,7 +34,7 @@ def _parser():
     parser.add_argument("book", nargs="?", type=Path, help="the EPUB or PDF file; leave it out to open the browser screen")
     parser.add_argument("--list", action="store_true", help="show the chapters and stop")
     parser.add_argument("--chapters", type=_numbers, metavar="3-10,12", help="read only these chapters")
-    parser.add_argument("--voice", default=voices.DEFAULT_VOICE, choices=voices.ENGLISH_VOICES, metavar="NAME",
+    parser.add_argument("--voice", default=voices.DEFAULT_VOICE, choices=[*voices.ENGLISH_VOICES, *voices.QWEN_VOICES], metavar="NAME",
                         help=f"default {voices.DEFAULT_VOICE}; see --voices")
     parser.add_argument("--voices", action="store_true", help="show the available voices and stop")
     parser.add_argument("--speed", type=_speed, default=1.0, help="0.5 to 2, default 1")
@@ -99,7 +99,7 @@ def _progress(chapters):
 
 def _run(options):
     if options.voices:
-        print("af/am = American female/male, bf/bm = British female/male\n" + "\n".join(voices.ENGLISH_VOICES))
+        print("\n".join(f"{voice:14} {voices.label(voice)}" for voice in [*voices.QWEN_VOICES, *voices.ENGLISH_VOICES]))
         return
     if options.check:
         _check(options.device)
@@ -131,10 +131,11 @@ def _run(options):
     name = build.safe_name(book.title)
     output = options.output or options.book.with_name(f"{name}.m4b")
     narrator = voices.Narrator(options.device)
-    voices.say(f"Reading with {options.voice} on the {narrator.name}.")
+    voices.say(f"Reading with {voices.label(options.voice)}.")
     if options.sample:
         longest = max(chapters, key=lambda c: c.words)
-        audio = [narrator.speak(text, options.voice, options.speed) for text, _ in split(longest.paragraphs)[:4]]
+        pieces = plan("\n".join(longest.paragraphs), options.voice)[:4]
+        audio = narrator.speak_many([(text, voice) for text, voice, _ in pieces], options.speed)
         output = options.output or options.book.with_name(f"{name} - {options.voice} sample.wav")
         build.write_wav(output, build.np.concatenate(audio))
         print(output)

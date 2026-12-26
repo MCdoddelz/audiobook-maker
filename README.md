@@ -1,7 +1,7 @@
 # audiobook-maker
 
-Turns an English EPUB or PDF into an audiobook with chapters, using the Kokoro AI voice on your own computer.
-Linux only. It uses an AMD RX 7900 series card and falls back to the CPU if the card cannot be used.
+Turns an English EPUB or PDF into an audiobook with chapters, using AI voices on your own computer.
+Linux only. It uses an AMD RX 7900 series card. If the card cannot be used, Kokoro voices fall back to the CPU.
 
 ## Install
 
@@ -21,11 +21,24 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 
 - Add an EPUB or PDF with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
-- Voice menus start with the recommended voices, graded best by the makers of Kokoro.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
+
+## Two kinds of voices
+
+| | Qwen | Kokoro |
+| --- | --- | --- |
+| Sounds | more natural | good, but flatter |
+| An 8-hour book on an RX 7900 XTX | about an hour | about 10 minutes |
+| Needs | the graphics card, and 4.5 GB downloaded the first time | the graphics card or the CPU |
+
+Every voice menu offers both, so a book can mix them: a Kokoro narrator with Qwen characters, or the other way round.
+**Change all voices**, in the Characters tab, switches a whole book. The recommended Kokoro voices are those its makers graded best.
+
+Qwen reads 16 pieces at once and needs most of the card's memory, so close games and other AI programs first. With less
+memory it reads fewer at once. The Qwen voices were designed for this app from written descriptions and copy no real person.
 
 ## Voices for characters
 
@@ -38,7 +51,7 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 
 - **Find characters** lets Ollama list the people in the chapters you kept. A second, smaller model
   ([ModernBookNLP](https://huggingface.co/gasmichel/ModernBookNLP), 1.6 GB, downloaded the first time) then works out who says each line.
-- Every character has a voice menu. The app suggests voices for the main ones; the others start with the standard voices. **More** joins two names of the same person, or removes one.
+- Every character has a voice menu. The app suggests voices for the main ones, of the same kind as the standard voice; the others start with the standard voices. **More** joins two names of the same person, or removes one.
 - **Show speakers**, in the Text tab, shows who says each line. Click a line to change it.
 - While it works, the app shows whether it uses the graphics card or the CPU.
 - Without Ollama, you can add characters yourself and click their lines.
@@ -56,7 +69,9 @@ Scanned PDFs and PDFs locked with a password cannot be read.
 ## Update
 
     git pull
-    uv pip install --python .venv/bin/python -e .
+    uv pip install --python .venv/bin/python -e ".[gpu]"
+
+If you installed with `--cpu`, leave out `[gpu]`.
 
 ## Use from the terminal
 
@@ -66,7 +81,7 @@ Scanned PDFs and PDFs locked with a password cannot be read.
 
 | Option | Does |
 | --- | --- |
-| `--voice bm_george` | picks a voice; `--voices` lists them |
+| `--voice qwen_rose` | picks a voice; `--voices` lists them |
 | `--chapters 3-10,12` | reads only those chapters |
 | `--speed 1.1` | reads faster or slower |
 | `--mp3` | also writes one MP3 per chapter |
@@ -77,7 +92,7 @@ If a run stops, repeat the same command and it continues where it was.
 
 ## When the graphics card is not used
 
-The program prints the reason and carries on with the CPU. Use `--device gpu` to stop with an error instead.
+For Kokoro voices, the program prints the reason and carries on with the CPU. Qwen is far too slow there, so it stops with an error. Use `--device gpu` to stop with an error instead.
 If the whole program crashes, which a driver fault can cause, run the same command with `--device cpu`; finished parts are kept.
 
 ## Tests

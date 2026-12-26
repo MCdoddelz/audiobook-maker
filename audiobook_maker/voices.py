@@ -1,6 +1,8 @@
-"""Kokoro on an AMD card through ROCm, with the CPU as the fallback.
+"""The two kinds of voices: Kokoro, which is fast, and Qwen, which is more natural.
 
-The two engines are separate programs on purpose. The graphics card uses PyTorch;
+Kokoro runs on an AMD card through ROCm, with the CPU as the fallback. Qwen is in qwen.py.
+
+Kokoro's two engines are separate programs on purpose. The graphics card uses PyTorch;
 the CPU uses ONNX Runtime, so it still works when PyTorch or ROCm is broken or missing.
 """
 import hashlib
@@ -28,17 +30,38 @@ ENGLISH_VOICES = [
     "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily",
     "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
 ]
+QWEN_VOICES = {  # each imitates a clip in qwen_voices
+    "qwen_rose": "British, warm", "qwen_grace": "American, calm", "qwen_maeve": "Irish, soft",
+    "qwen_nora": "American, low", "qwen_lily": "American, young", "qwen_victoria": "British, stern",
+    "qwen_edith": "British, elderly", "qwen_ivy": "girl",
+    "qwen_arthur": "British, calm", "qwen_james": "American, warm", "qwen_callum": "Scottish, lively",
+    "qwen_leo": "American, young", "qwen_edmund": "British, refined", "qwen_victor": "deep, menacing",
+    "qwen_walter": "American, elderly", "qwen_sam": "boy",
+}
+ACCENTS = {"a": "American", "b": "British"}
 
 
 class VoiceError(Exception):
     """The engine could not produce usable speech."""
 
 
+def kind(voice) -> str:
+    return "qwen" if voice in QWEN_VOICES else "kokoro"
+
+
+def label(voice) -> str:
+    """How a voice is shown in the menus."""
+    name = voice.partition("_")[2].capitalize()
+    if kind(voice) == "qwen":
+        return f"{name} (Qwen, {QWEN_VOICES[voice]})"
+    return f"{name} (Kokoro, {ACCENTS[voice[0]]})"
+
+
 def say(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def _checked(audio) -> np.ndarray:
+def checked(audio) -> np.ndarray:
     audio = np.asarray(audio, dtype=np.float32).ravel()
     if audio.size == 0 or not np.isfinite(audio).all() or np.abs(audio).max() < 1e-3:
         raise VoiceError("the engine returned silence or damaged audio")
@@ -52,6 +75,14 @@ def _hide_library_warnings():
         warnings.filterwarnings("ignore", category=category, module=r"(torch|kokoro)\b")
 
 
+def best_card(torch) -> str:
+    if not torch.cuda.is_available():  # ROCm cards appear under PyTorch's "cuda" name
+        raise VoiceError("PyTorch does not see a graphics card")
+    # A processor's built-in graphics can be listed first, so take the largest memory.
+    index = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+    return f"cuda:{index}"
+
+
 class GpuEngine:
     def __init__(self):
         _hide_library_warnings()
@@ -62,13 +93,9 @@ class GpuEngine:
         # length. On an RX 7900 XTX, reading was 2 times listening speed with it and 53 without.
         torch.backends.cudnn.enabled = False
 
-        if not torch.cuda.is_available():  # ROCm cards appear under PyTorch's "cuda" name
-            raise VoiceError("PyTorch does not see a graphics card")
-        # A processor's built-in graphics can be listed first, so take the largest memory.
-        index = max(range(torch.cuda.device_count()),
-                    key=lambda i: torch.cuda.get_device_properties(i).total_memory)
-        self.name = f"graphics card ({torch.cuda.get_device_name(index)})"
-        self._model = KModel(repo_id="hexgrad/Kokoro-82M").to(f"cuda:{index}").eval()
+        card = best_card(torch)
+        self.name = f"graphics card ({torch.cuda.get_device_name(card)})"
+        self._model = KModel(repo_id="hexgrad/Kokoro-82M").to(card).eval()
         self._pipelines = {}
 
     def speak(self, text, voice, speed) -> np.ndarray:
@@ -80,7 +107,7 @@ class GpuEngine:
         parts = [result.audio.cpu().numpy()
                  for result in self._pipelines[language](text, voice=voice, speed=speed)
                  if result.audio is not None]
-        return _checked(np.concatenate(parts) * GPU_GAIN if parts else [])
+        return checked(np.concatenate(parts) * GPU_GAIN if parts else [])
 
 
 class CpuEngine:
@@ -95,7 +122,7 @@ class CpuEngine:
     def speak(self, text, voice, speed) -> np.ndarray:
         language = "en-gb" if voice[0] == "b" else "en-us"
         audio, _ = self._kokoro.create(text, voice=voice, speed=speed, lang=language)
-        return _checked(audio)
+        return checked(audio)
 
 
 def _twice(engine, text, voice, speed):
@@ -115,11 +142,16 @@ def reason(error) -> str:
     return text.splitlines()[0] if text else type(error).__name__
 
 
-class Narrator:
-    """Speaks with the graphics card and moves to the CPU when the card fails."""
+def _qwen_engine():
+    from .qwen import QwenEngine
+    return QwenEngine()
 
-    def __init__(self, device="auto", gpu=GpuEngine, cpu=CpuEngine):
-        self._device, self._cpu = device, cpu
+
+class Narrator:
+    """Speaks with the graphics card. Kokoro moves to the CPU when the card fails; Qwen is too slow for that."""
+
+    def __init__(self, device="auto", gpu=GpuEngine, cpu=CpuEngine, qwen=_qwen_engine):
+        self._device, self._cpu, self._make_qwen, self._qwen = device, cpu, qwen, None
         self.notice = None  # why the graphics card is not used
         if device == "cpu":
             self.engine, self._on_gpu = cpu(), False
@@ -135,7 +167,35 @@ class Narrator:
     def name(self):
         return self.engine.name
 
+    def speak_many(self, pieces, speed) -> list[np.ndarray]:
+        """Read (text, voice) pieces. Qwen reads its pieces together."""
+        qwen = [piece for piece in pieces if kind(piece[1]) == "qwen"]
+        sounds = iter(self._speak_qwen(qwen, speed) if qwen else [])
+        return [next(sounds) if kind(voice) == "qwen" else self._speak_kokoro(text, voice, speed)
+                for text, voice in pieces]
+
     def speak(self, text, voice, speed) -> np.ndarray:
+        return self.speak_many([(text, voice)], speed)[0]
+
+    def rest(self):
+        """Give back the memory Qwen takes on the graphics card."""
+        self._qwen = None
+
+    def _speak_qwen(self, pieces, speed):
+        if self._device == "cpu":
+            raise VoiceError("The Qwen voices need the graphics card. Choose it in Settings, or use Kokoro voices.")
+        # As with Kokoro, the first request after starting ROCm can fail once.
+        for last_try in (False, True):
+            try:
+                self._qwen = self._qwen or self._make_qwen()
+                return self._qwen.speak_many(pieces, speed)
+            except VoiceError:
+                raise
+            except Exception as error:
+                if last_try:
+                    raise VoiceError(f"The Qwen voices could not be used: {reason(error)}") from error
+
+    def _speak_kokoro(self, text, voice, speed) -> np.ndarray:
         if not self._on_gpu:
             return self.engine.speak(text, voice, speed)
         try:

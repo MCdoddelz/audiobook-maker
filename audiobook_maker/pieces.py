@@ -1,7 +1,10 @@
 """Split chapters into short pieces that a voice model can read in one go."""
 import re
 
+from .voices import kind
+
 MAX_CHARS = 350
+MAX_CHARS_QWEN = 230  # it reads shorter pieces more reliably
 PARAGRAPH_PAUSE = 0.6
 SENTENCE_PAUSE = 0.2
 VOICE_PAUSE = 0.1  # between a quotation and the words around it
@@ -23,22 +26,22 @@ def sentences(text: str) -> list[str]:
     return found
 
 
-def _shorten(sentence: str) -> list[str]:
+def _shorten(sentence: str, limit: int) -> list[str]:
     """Break an overlong sentence at a comma-like mark, or between words."""
     parts = []
-    while len(sentence) > MAX_CHARS:
-        window = sentence[:MAX_CHARS]
+    while len(sentence) > limit:
+        window = sentence[:limit]
         cut = max(window.rfind(mark) + 1 for mark in ("; ", ": ", ", ", "— ", "—"))
-        if cut < MAX_CHARS // 3:
+        if cut < limit // 3:
             cut = window.rfind(" ")
         if cut <= 0:
-            cut = MAX_CHARS
+            cut = limit
         parts.append(sentence[:cut].strip())
         sentence = sentence[cut:].strip()
     return [*parts, sentence] if sentence else parts
 
 
-def split(paragraphs: list[str]) -> list[tuple[str, float]]:
+def split(paragraphs: list[str], limit=MAX_CHARS) -> list[tuple[str, float]]:
     """Return (text, seconds of silence after it) for each piece."""
     pieces = []
     for paragraph in paragraphs:
@@ -47,8 +50,8 @@ def split(paragraphs: list[str]) -> list[tuple[str, float]]:
                 pieces[-1] = (pieces[-1][0], PARAGRAPH_PAUSE * 2)
             continue
         current, group = "", []
-        for part in (p for s in sentences(paragraph) for p in _shorten(s)):
-            if current and len(current) + len(part) + 1 > MAX_CHARS:
+        for part in (p for s in sentences(paragraph) for p in _shorten(s, limit)):
+            if current and len(current) + len(part) + 1 > limit:
                 group.append(current)
                 current = part
             else:
@@ -83,7 +86,8 @@ def plan(text: str, narrator: str, speech=(), voices=()) -> list[tuple[str, str,
         if len(joined) > 1 and not re.search(r"\w", joined[0][0]):
             joined[:2] = [(joined[0][0] + joined[1][0], joined[1][1])]
 
-        pieces = [(words, voice, pause) for part, voice in joined for words, pause in split([part.strip()])]
+        pieces = [(words, voice, pause) for part, voice in joined
+                  for words, pause in split([part.strip()], MAX_CHARS_QWEN if kind(voice) == "qwen" else MAX_CHARS)]
         if pieces:
             # Only the last piece ends the paragraph; the others end where the voice changes.
             pieces = [(words, voice, VOICE_PAUSE if pause == PARAGRAPH_PAUSE else pause)

@@ -7,7 +7,7 @@ import pytest
 
 from audiobook_maker.library import Library
 from audiobook_maker.studio import Studio
-from audiobook_maker.voices import ENGLISH_VOICES
+from audiobook_maker.voices import ENGLISH_VOICES, QWEN_VOICES
 from audiobook_maker.web import create_app
 from test_all import make_epub
 
@@ -22,6 +22,12 @@ class Narrator:
         time.sleep(self.delay)
         self.spoken.append(text)
         return np.full(2400, 0.2, dtype=np.float32)
+
+    def speak_many(self, pieces, speed):
+        return [self.speak(text, voice, speed) for text, voice in pieces]
+
+    def rest(self):
+        pass
 
 
 @pytest.fixture
@@ -132,5 +138,5 @@ def test_remove_book(web, query, kept):
 
 
 def test_every_voice_is_in_the_menu_once(web):
-    listed = [v for group in web.get("/api/voices").json for v in group["recommended"] + group["other"]]
-    assert sorted(listed) == sorted(ENGLISH_VOICES)
+    listed = [voice for group in web.get("/api/voices").json for voice, _ in group["voices"]]
+    assert sorted(listed) == sorted([*ENGLISH_VOICES, *QWEN_VOICES])
