@@ -20,7 +20,7 @@
     <button class="primary" id="add">Add book</button>
     <input type="file" id="file" accept=".epub,.pdf,.mobi,.azw3,.azw,.prc,application/epub+zip,application/pdf" multiple hidden>
   </div>
-  <div id="queue" class="panel job" hidden><div class="row"><span id="queue-text"></span><label class="check off"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="queue-start">Start</button></div></div>
+  <div id="queue" class="panel job" hidden><div class="row"><span id="queue-text"></span><label class="check power"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="queue-start">Start</button></div></div>
   <ul id="list" class="list"></ul>
   <div id="empty" class="empty" hidden>
     <p class="serif">No books yet</p>
@@ -45,7 +45,7 @@
   </section>
 
   <section id="job" class="panel job" hidden>
-    <div class="row"><span id="job-text"></span><label class="check off"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="pause">Pause</button><button id="stop">Stop</button></div>
+    <div class="row"><span id="job-text"></span><label class="check power"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <progress id="job-bar" max="1"></progress>
   </section>
 

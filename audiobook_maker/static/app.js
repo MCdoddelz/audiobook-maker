@@ -871,9 +871,9 @@ let power = {};
 function drawPower(now) {
   if (now.problem && now.problem !== power.problem) complain(new Error(now.problem));
   power = now;
-  for (const box of document.querySelectorAll(".off input")) box.checked = power.on;
+  for (const box of document.querySelectorAll(".power input")) box.checked = power.on;
   const making = job && job.kind === "audiobook";
-  for (const label of document.querySelectorAll(".off")) label.hidden = !(working() && making);
+  for (const label of document.querySelectorAll(".power")) label.hidden = !(working() && making);
   $("countdown").hidden = power.seconds === null;
   $("countdown").firstChild.textContent = `Everything is made. The computer turns off in ${power.seconds} seconds.`;
 }
@@ -1044,7 +1044,7 @@ async function start() {
     $("backup-file").value = "";
     if (file) await restoreBackup(file);
   };
-  for (const box of document.querySelectorAll(".off input")) {
+  for (const box of document.querySelectorAll(".power input")) {
     box.onchange = attempt(async () => {
       try { drawPower(await api("POST", "/power", { on: box.checked })); } catch (error) { box.checked = power.on; throw error; }
     });
