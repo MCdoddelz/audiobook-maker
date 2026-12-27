@@ -1,13 +1,18 @@
 """Things a person can do that once went wrong."""
 import io
 import os
+import sys
+import threading
 import time
+import types
 
 import numpy as np
 import pytest
+from werkzeug.serving import make_server
 
-from audiobook_maker import build, voices
-from audiobook_maker.library import Invalid
+from audiobook_maker import build, ffmpeg, voices
+from audiobook_maker import web as web_module
+from audiobook_maker.library import Invalid, Library
 from audiobook_maker.pieces import plan
 from audiobook_maker.studio import Studio
 from test_all import make_epub
@@ -108,3 +113,25 @@ def test_a_book_without_its_files_is_left_out(web):  # noqa: F811
     path = add(web)
     (web.tmp / "data" / "books" / "0123456789ab").mkdir()
     assert [book["id"] for book in web.get("/api/books").json] == [path.split("/")[-1]]
+
+
+def test_names_that_windows_keeps_for_itself():
+    assert [build.safe_name(name) for name in ("Con", "nul.txt", "Conrad", "Com1", "Aux armes")] == [
+        "Con_", "nul_.txt", "Conrad", "Com1_", "Aux armes"]
+
+
+def test_starting_twice_opens_the_page_of_the_first(tmp_path, monkeypatch):
+    app = web_module.create_app(Library(tmp_path), Studio(Library(tmp_path)))
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    opened = []
+    monkeypatch.setattr(web_module.webbrowser, "open", opened.append)
+    web_module.serve(server.server_port)
+    server.shutdown()
+    assert opened == [f"http://localhost:{server.server_port}"]
+
+
+def test_ffmpeg_from_the_package_is_used_when_the_computer_has_none(monkeypatch):
+    monkeypatch.setattr(ffmpeg.shutil, "which", lambda name: None)
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", types.SimpleNamespace(get_ffmpeg_exe=lambda: "own-ffmpeg"))
+    assert ffmpeg.program() == "own-ffmpeg"

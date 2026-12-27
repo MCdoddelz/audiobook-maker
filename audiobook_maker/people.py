@@ -56,8 +56,9 @@ class OllamaError(Exception):
 
 class Ollama:
     def __init__(self, model=DEFAULT_MODEL):
-        host = os.environ.get("OLLAMA_HOST") or "localhost:11434"
-        host = host.replace("0.0.0.0", "localhost")
+        host = os.environ.get("OLLAMA_HOST") or "127.0.0.1:11434"
+        # Not "localhost": Windows tries that as an IPv6 address first, which costs 2 seconds every time.
+        host = host.replace("0.0.0.0", "127.0.0.1")
         self._address = host if "://" in host else f"http://{host}"
         self.model = model
 

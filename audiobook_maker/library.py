@@ -12,7 +12,7 @@ from pathlib import Path
 from .book import NUMBER, Chapter, read_book
 from .cast import VOICES, change_all, copy_voices, free_voice, give_voices, new_person, own_voices, plain, suggest, voice_of
 from .describe import LONGEST, short
-from .files import load_json, save, save_json
+from .files import load_json, patiently, save, save_json
 from .people import DEFAULT_MODEL
 from .pieces import plan, sentences
 from .pronounce import contains, plain_number, pronounce
@@ -20,7 +20,7 @@ from .speech import NARRATOR, follow_edit, quotes
 from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder, own_clip, qwen_ready
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False, "notify": False,
-            "keep_speech": True, "output_folder": "~/Audiobooks"}
+            "keep_speech": True, "output_folder": str(Path.home() / "Audiobooks") if os.name == "nt" else "~/Audiobooks"}
 MEASURED_LIMIT = 20000  # units of effort
 
 
@@ -93,7 +93,8 @@ def _text(value):
 def _folder(value):
     folder = Path(_line(value)).expanduser()
     if not folder.is_absolute():
-        raise Invalid("Write the full folder path, starting with / or ~.")
+        start = "a drive, such as C:\\" if os.name == "nt" else "/ or ~"
+        raise Invalid(f"Write the full folder path, starting with {start}.")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
@@ -260,7 +261,7 @@ class Library:
             "title": book.title, "author": book.author, "series": book.series, "number": book.number,
             "narrator": book.narrator, "voice": settings["voice"], "speed": settings["speed"],
             "female": settings["female"], "male": settings["male"], "cast": [], "chapters": labelled, "audio": None, "made_from": None})
-        partial.rename(self._books / book_id)
+        patiently(partial.rename, self._books / book_id)
         return book_id
 
     def put_back(self, book_id, files: dict[str, bytes], added: float | None):
@@ -271,7 +272,7 @@ class Library:
             save(partial / name, content)
         if added:  # the books are listed by the date of this file
             os.utime(partial / "original.json", (added, added))
-        partial.rename(self._books / book_id)
+        patiently(partial.rename, self._books / book_id)
 
     def folder(self, book_id: str) -> Path:
         folder = self._books / book_id
@@ -468,7 +469,7 @@ class Library:
                     save(original, cover.read_bytes())
                 save(cover, image)
             elif original.exists():
-                original.replace(cover)
+                patiently(original.replace, cover)
             elif self.get(book_id).get("own_cover"):
                 cover.unlink(missing_ok=True)
             self._change(book_id, lambda book: book.update(own_cover=hashlib.sha256(image).hexdigest()[:16] if image else None))
@@ -699,7 +700,10 @@ class Library:
             audio = self.get(book_id)["audio"]
             if with_audio and audio:
                 audio = Path(audio)
-                audio.unlink(missing_ok=True)
+                try:
+                    patiently(audio.unlink, True)
+                except PermissionError:  # Windows does not delete a file that is being played
+                    raise Invalid(f"{audio.name} cannot be deleted. Close the programs and browser tabs that play it.") from None
                 folder = audio.with_suffix("")  # one MP3 per chapter
                 if folder.is_dir():
                     for path in folder.glob("[0-9][0-9][0-9] *.mp3"):
@@ -708,8 +712,8 @@ class Library:
                         folder.rmdir()
             # Hide the folder first, so a half-removed book never shows up.
             gone = self._books / f".{book_id}-{uuid.uuid4().hex[:6]}"
-            self.folder(book_id).rename(gone)
-            shutil.rmtree(gone)
+            patiently(self.folder(book_id).rename, gone)
+            patiently(shutil.rmtree, gone)
             for voice, about in self.own_voices().items():
                 if about["book"] == book_id and not about["favorite"]:
                     try:

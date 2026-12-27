@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .files import patiently
+
 SAMPLE_RATE = 24000
 DEFAULT_VOICE = "af_heart"
 # The PyTorch model speaks more quietly than the ONNX one. Matching them keeps the volume
@@ -247,7 +249,8 @@ class Narrator:
 
 
 def data_folder() -> Path:
-    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    usual = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
+    base = Path(os.environ.get("XDG_DATA_HOME") or usual or Path.home() / ".local/share")
     folder = base / "audiobook-maker"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -276,7 +279,7 @@ def download(name, url, digest, folder="") -> Path:
     if checksum.hexdigest() != digest:
         partial.unlink()
         raise VoiceError(f"The download of {name} was damaged. Please try again.")
-    partial.replace(target)
+    patiently(partial.replace, target)
     return target
 
 

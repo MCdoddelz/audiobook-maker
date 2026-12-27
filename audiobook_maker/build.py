@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import ffmpeg
+from .files import patiently
 from .voices import SAMPLE_RATE, kind
 
 AAC_FRAME = 1024
@@ -38,7 +40,7 @@ def wav(audio: np.ndarray) -> bytes:
 def write_wav(path: Path, audio: np.ndarray):
     partial = path.with_suffix(".part")
     partial.write_bytes(wav(audio))
-    partial.replace(path)
+    patiently(partial.replace, path)
 
 
 def _is_whole(path: Path) -> bool:
@@ -134,10 +136,9 @@ def tidy(plans, speed, work: Path):
 
 
 def _ffmpeg(*arguments):
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *map(str, arguments)]
-    result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    result = ffmpeg.run("-y", *arguments, stdin=subprocess.DEVNULL)
     if result.returncode:
-        raise BuildError(f"ffmpeg failed: {result.stderr.strip()}")
+        raise BuildError(ffmpeg.problem(result))
 
 
 def _escape(value: str) -> str:
@@ -196,7 +197,11 @@ def write_m4b(book, chapters, wavs, output: Path, work: Path, progress=lambda do
         maps += ["-map", "2:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic"]
     partial = output.with_name(output.name + ".part")
     _ffmpeg(*inputs, *maps, "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", partial)
-    partial.replace(output)
+    try:
+        patiently(partial.replace, output)
+    except PermissionError:  # Windows does not replace a file that is being played
+        raise BuildError(f"{output.name} is open in another program or browser tab. Close it, then make the audiobook again. "
+                         "What was read is kept.") from None
 
 
 def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: None):
@@ -216,4 +221,6 @@ def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: 
 def safe_name(title: str) -> str:
     name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title)).strip(" .")[:80]
     # Linux allows 255 bytes, and some letters and emoji take four.
-    return name.encode()[:200].decode(errors="ignore").strip(" .") or "Audiobook"
+    name = name.encode()[:200].decode(errors="ignore").strip(" .") or "Audiobook"
+    # Windows keeps these names for devices, also with something after a dot.
+    return re.sub(r"^(con|prn|aux|nul|com\d|lpt\d)(?=\s*(\.|$))", r"\1_", name, flags=re.I)

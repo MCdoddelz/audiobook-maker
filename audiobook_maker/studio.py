@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build
+from . import build, ffmpeg
 from .book import Book
 from .cast import new_person, own_voices, voice_of
 from .describe import describe, fitting
@@ -312,7 +312,7 @@ class Studio:
                     if c["include"] and (pieces := chapter_plan(book, c))]
         if not chapters:
             raise Invalid("Choose at least one chapter that has text.")
-        if not shutil.which("ffmpeg"):
+        if not ffmpeg.program():
             raise Invalid("ffmpeg is not installed.")
         if settings["check"] and self._make_listener is Listener and not find_spec("transformers"):
             raise Invalid("The mistake check needs the graphics card version of the app. Turn it off in Settings.")

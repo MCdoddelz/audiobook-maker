@@ -28,7 +28,7 @@ async function api(method, path, body) {
   try {
     response = await fetch("/api" + path, options);
   } catch {
-    throw new Error("The app is not running. Start it again from the terminal.");
+    throw new Error("The app is not running. Start it again.");
   }
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "Something went wrong.");
   if (response.status === 204) return null;

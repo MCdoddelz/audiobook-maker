@@ -2,9 +2,12 @@
 import datetime
 import errno
 import io
+import json
 import logging
+import os
 import tempfile
 import threading
+import urllib.request
 import webbrowser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,7 +15,7 @@ from urllib.parse import urlsplit
 from PIL import Image, ImageOps
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
-from werkzeug.serving import make_server
+from werkzeug.serving import BaseWSGIServer, make_server
 
 from .backup import make_backup, restore
 from .book import BookError
@@ -421,9 +424,23 @@ def create_app(library: Library, studio: Studio) -> Flask:
     return app
 
 
+def _already_running(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=3) as response:
+            return "adding" in json.load(response)
+    except (OSError, ValueError):
+        return False
+
+
 def serve(port: int, open_browser: bool = True):
-    library = Library()
     address = f"http://localhost:{port}"
+    if open_browser and _already_running(port):
+        say(f"Audiobook Maker is already running at {address}")
+        webbrowser.open(address)
+        return
+    if os.name == "nt":  # otherwise Windows lets two programs use the same port
+        BaseWSGIServer.allow_reuse_address = False
+    library = Library()
     try:
         server = make_server("127.0.0.1", port, create_app(library, Studio(library)), threaded=True)
     except (OSError, SystemExit) as error:
@@ -432,7 +449,7 @@ def serve(port: int, open_browser: bool = True):
         raise VoiceError(f"Port {port} is in use. If the app is already running, open {address}. "
                          f"Otherwise choose another port with --port.") from None
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
-    say(f"Audiobook Maker is running at {address}\nLeave this window open. Press Ctrl+C to stop.")
+    say(f"Audiobook Maker is running at {address}\nLeave this window open. Closing it stops the app.")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, [address]).start()
     server.serve_forever()

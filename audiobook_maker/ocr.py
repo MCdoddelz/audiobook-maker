@@ -27,7 +27,7 @@ def read_pages(path, progress) -> list[list]:
     try:
         import tesserocr
     except ImportError:
-        raise BookError("Reading scanned pages needs one more package. See Update in README.md.") from None
+        raise BookError("Reading scanned pages needs one more package. Install the app again to add it.") from None
     folder = download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent
     os.environ["OMP_THREAD_LIMIT"] = "1"  # pages are read side by side instead
     own = threading.local()

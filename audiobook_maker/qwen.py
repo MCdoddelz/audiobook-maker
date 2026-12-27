@@ -5,13 +5,13 @@ A voice is a short clip that the model imitates. The clips were made with Qwen's
 model from written descriptions, so no real person's voice is copied. The same model makes the voices
 that users describe themselves.
 """
-import subprocess
 import sys
 import types
 from pathlib import Path
 
 import numpy as np
 
+from . import ffmpeg
 from .voices import OWN, SAMPLE_RATE, TEST_SENTENCE, UNREADABLE, VoiceError, best_card, checked, own_clip, say, usable
 
 MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
@@ -61,10 +61,9 @@ def _change_speed(audio, speed):
     if speed == 1:
         return audio
     raw = ["-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "1"]
-    result = subprocess.run(["ffmpeg", "-loglevel", "error", *raw, "-i", "-", "-af", f"atempo={speed}", *raw, "-"],
-                            input=audio.astype("<f4").tobytes(), capture_output=True)
+    result = ffmpeg.run(*raw, "-i", "-", "-af", f"atempo={speed}", *raw, "-", input=audio.astype("<f4").tobytes())
     if result.returncode:
-        raise VoiceError(f"ffmpeg failed: {result.stderr.decode().strip()}")
+        raise VoiceError(ffmpeg.problem(result))
     return np.frombuffer(result.stdout, "<f4")
 
 
@@ -88,7 +87,7 @@ class QwenEngine:
             self._Model = _import_qwen()
         except ImportError as error:
             raise VoiceError("The Qwen voices are not installed. They need the graphics card version of the app. "
-                             "See Update in README.md.") from error
+                             "See the guide on the GitHub page.") from error
         transformers.logging.set_verbosity_error()
         torch.backends.cudnn.enabled = False  # see GpuEngine
         self._torch = torch

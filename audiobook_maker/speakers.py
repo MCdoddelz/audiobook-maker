@@ -28,7 +28,7 @@ class SpeakerModel:
             from transformers import AutoTokenizer, ModernBertConfig, ModernBertModel
         except ImportError:
             raise VoiceError("Finding the speakers needs the graphics card version of the app. "
-                             "Run ./install.sh without --cpu.") from None
+                             "See the guide on the GitHub page.") from None
 
         say("Loading the model that finds the speakers (the first time, it downloads 1.6 GB)...")
         self._torch = torch

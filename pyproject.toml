@@ -4,14 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "audiobook-maker"
-version = "0.12.0"
+version = "0.13.0"
 description = "Turn an English EPUB, PDF or Kindle file into an audiobook with a local AI voice"
 requires-python = ">=3.10,<3.13"
 dependencies = ["beautifulsoup4", "flask", "lxml", "mobi==0.4.1", "numpy", "kokoro-onnx>=0.7",
-                "pdftext>=0.7.1,<0.8", "pillow", "tesserocr>=2.8"]
+                "pdftext>=0.7.1,<0.8", "pillow", "tesserocr>=2.8",
+                "imageio-ffmpeg>=0.6; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 gpu = ["kokoro>=0.9.4", "huggingface_hub", "safetensors", "transformers>=4.48", "qwen-tts==0.1.1"]
+# What finds out who says each line, and the mistake check. These also work on the CPU.
+speakers = ["huggingface_hub", "safetensors", "torch", "transformers>=4.48"]
 dev = ["pytest", "reportlab"]
 
 [project.scripts]
