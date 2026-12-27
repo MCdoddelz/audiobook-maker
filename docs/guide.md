@@ -10,6 +10,7 @@ Everything the app can do. To install or update it, see the [front page](../READ
 - [Backup](#backup)
 - [PDF files](#pdf-files)
 - [Kindle files](#kindle-files)
+- [Good to know about Windows](#good-to-know-about-windows)
 - [Good to know about Docker](#good-to-know-about-docker)
 - [Use from the terminal](#use-from-the-terminal)
 - [When the graphics card is not used](#when-the-graphics-card-is-not-used)
@@ -25,13 +26,13 @@ Everything the app can do. To install or update it, see the [front page](../READ
 - **Add to queue** lines up books, which are then made one after another, for example overnight. Pausing a book also pauses the queue.
 - The **Pronunciation** tab says how names and unusual words should sound, in one book or in all of them.
 - **Read again**, in the Text tab, reads the sentences at the cursor in a new way (Qwen voices only). Make the audiobook again to use it.
-- **Check for mistakes**, in Settings, listens to the finished speech with [Whisper](https://huggingface.co/openai/whisper-large-v3-turbo). It reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong in a Mistakes tab. Short repeated words can escape it. It needs the graphics card version of the app and 1.6 GB the first time.
+- **Check for mistakes**, in Settings, listens to the finished speech with [Whisper](https://huggingface.co/openai/whisper-large-v3-turbo). It reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong in a Mistakes tab. Short repeated words can escape it. On Linux it needs the graphics card version of the app. The first time, it downloads 1.6 GB, or 300 MB without a graphics card.
 - **More**, above the text of a chapter, splits it at the cursor, joins it with the next one, or moves it. You can also drag chapters in the list.
 - **Turn off the computer afterwards** appears while an audiobook is being made. When the whole queue is done, there is a minute to cancel. It counts once, and pausing cancels it.
 - **Message when an audiobook is ready**, in Settings, lets your browser tell you. Keep the page open in a tab.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
-Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
+Audiobooks are saved in the folder `Audiobooks` in your user folder; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
 
 ## Two kinds of voices
 
@@ -54,7 +55,7 @@ memory it reads fewer at once. The Qwen voices were designed for this app from w
 The Characters tab of a book gives each main character a voice. Everyone else is read by a standard female or male voice,
 and everything outside quotation marks by the narrator.
 
-This needs [Ollama](https://ollama.com/download/linux), a separate program that runs AI models on your computer, and one model:
+This needs [Ollama](https://ollama.com/download), a separate program that runs AI models on your computer, and one model:
 
     ollama pull gemma4:12b-it-qat
 
@@ -65,8 +66,8 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 - While it works, the app shows whether it uses the graphics card or the CPU.
 - Without Ollama, you can add characters yourself and click their lines.
 
-Expect some mistakes: in tests on novels, between one line in ten and one in five went to the wrong person, mostly in long dialogues without "she said". Finding the speakers needs the
-graphics card version of the app.
+Expect some mistakes: in tests on novels, between one line in ten and one in five went to the wrong person, mostly in long dialogues without "she said". On Linux, finding the speakers
+needs the graphics card version of the app.
 
 ## Your own voices
 
@@ -114,6 +115,17 @@ Clear scans give almost perfect text; look for wrong letters in poor ones. PDFs 
 MOBI, AZW and AZW3 files are read with [KindleUnpack](https://github.com/iscc/mobi). Copy-protected books, which includes most books
 bought from Amazon, and the newer KFX files cannot be read.
 
+## Good to know about Windows
+
+- The app is in `%LOCALAPPDATA%\Programs\Audiobook Maker`, and your books, voices and settings are in `%LOCALAPPDATA%\audiobook-maker`.
+  Paste such a path in the address bar of a folder window to go there. To remove the app, delete the first folder and the two shortcuts,
+  one on the desktop and one in the Start menu. Your books stay until you delete the second folder too.
+- With an NVIDIA card, the installer adds what the Qwen voices need. That has not been tried on a real card yet. If you put in a card later, run the installer again.
+- Without one, the app reads with the Kokoro voices on the processor. **Find characters** and **Check for mistakes** work too, only slower.
+- **Find characters** needs [Ollama for Windows](https://ollama.com/download/windows). Install it, then run `ollama pull gemma4:12b-it-qat` in PowerShell.
+- Stop playing an audiobook before you make it again, because Windows does not replace a file that is in use.
+- If Windows blocks the app, Smart App Control may be on: it stops programs without a paid signature, and this app has none.
+
 ## Good to know about Docker
 
 - Books, voices, settings and downloaded models stay in the same folders as without Docker, so you can go from one to the other.
@@ -125,7 +137,8 @@ bought from Amazon, and the newer KFX files cannot be read.
 
 ## Use from the terminal
 
-This works when the app is installed without Docker.
+This works on Windows, and on Linux without Docker. On Windows, write
+`& "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\audiobook-maker.exe"` in PowerShell instead of `.venv/bin/audiobook-maker`.
 
     .venv/bin/audiobook-maker book.epub --list       # see the chapters
     .venv/bin/audiobook-maker book.epub --sample     # hear a short sample from the book

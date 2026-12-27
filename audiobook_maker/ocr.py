@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pypdfium2
 
 from .book import BookError
+from .files import plain_path
 from .voices import download
 
 LANGUAGE_URL = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/eng.traineddata"
@@ -24,11 +25,14 @@ SURE = 35  # out of 100; what Tesseract is less sure of is usually dirt or part 
 
 def read_pages(path, progress) -> list[list]:
     """The lines of every page, as (text, x0, y0, x1, y1, size), in points from the top left."""
+    folder = plain_path(download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent)
+    # Tesseract already looks for its files while it is imported. Without this it looks next to the Python program,
+    # and on Windows a letter such as ø in that path can then crash the whole app.
+    os.environ["TESSDATA_PREFIX"] = str(folder)
     try:
         import tesserocr
     except ImportError:
-        raise BookError("Reading scanned pages needs one more package. See Update in README.md.") from None
-    folder = download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent
+        raise BookError("Reading scanned pages needs one more package. Install the app again to add it.") from None
     os.environ["OMP_THREAD_LIMIT"] = "1"  # pages are read side by side instead
     own = threading.local()
     readers = []

@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, voices
+from . import build, ffmpeg, voices
 from .book import BookError, read_book
 from .pieces import plan, split
 
@@ -126,7 +126,7 @@ def _run(options):
     chapters = [c for c in chapters if split(c.paragraphs)]
     if not chapters:
         raise BookError("No chapters are left to read. Use --list to see them.")
-    if not shutil.which("ffmpeg"):
+    if not ffmpeg.program():
         raise build.BuildError("ffmpeg is not installed.")
 
     name = build.safe_name(book.title)

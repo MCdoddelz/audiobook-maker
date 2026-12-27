@@ -23,11 +23,12 @@ def turn_off():
 
 
 def _turn_off() -> str:
+    command = ["shutdown", "/s", "/t", "0"] if os.name == "nt" else ["systemctl", "poweroff", "--no-ask-password"]
     try:
-        done = subprocess.run(["systemctl", "poweroff", "--no-ask-password"], capture_output=True, text=True, timeout=30)
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
         return str(error)
-    return done.stderr.strip() or "systemctl failed." if done.returncode else ""
+    return done.stderr.strip() or f"{command[0]} failed." if done.returncode else ""
 
 
 def _ask_service(folder: Path) -> str:

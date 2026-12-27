@@ -12,6 +12,22 @@ Turns English books into audiobooks with chapters, using AI voices on your own c
 
 ## Quick start
 
+### Windows
+
+For Windows 10 or 11. Open **PowerShell** from the Start menu, paste this line and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/MCdoddelz/audiobook-maker/main/windows-setup.ps1 | iex
+```
+
+When it is done, start the app with **Audiobook Maker** on your desktop. It opens in your browser, and runs until you close its black window.
+Audiobooks are saved in the folder `Audiobooks` in your user folder.
+
+Without an NVIDIA card, the app uses the processor. Everything works then, except the Qwen voices.
+AMD cards are only used on Linux for now. More about [the app on Windows](docs/guide.md#good-to-know-about-windows).
+
+### Linux
+
 For Linux with [Docker](https://docs.docker.com/engine/install/). An AMD RX 7900 series card also needs
 [AMD's driver](https://rocm.docs.amd.com/en/latest/install/rocm.html). Without a card that works, Kokoro voices use the CPU.
 
@@ -25,6 +41,8 @@ After that, the app starts by itself with the computer. Audiobooks are saved in 
 Run the script without `sudo`; it asks for your password if Docker needs it.
 
 ## Update
+
+On Windows, close the app and paste the line from the quick start again. On Linux:
 
 ```bash
 cd ~/audiobook-maker && git pull && ./docker-setup.sh
@@ -48,7 +66,7 @@ Then reload the page with Ctrl+Shift+R. Your books, voices and settings stay.
 
 ## More commands
 
-Run these in `~/audiobook-maker`.
+These are for Linux. Run them in `~/audiobook-maker`.
 
 | To do | Command |
 | --- | --- |
