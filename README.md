@@ -23,8 +23,8 @@ irm https://raw.githubusercontent.com/MCdoddelz/audiobook-maker/main/windows-set
 When it is done, start the app with **Audiobook Maker** on your desktop. It opens in your browser, and runs until you close its black window.
 Audiobooks are saved in the folder `Audiobooks` in your user folder.
 
-Without an NVIDIA card, the app uses the processor. Everything works then, except the Qwen voices.
-AMD cards are only used on Linux for now. More about [the app on Windows](docs/guide.md#good-to-know-about-windows).
+The installer uses an NVIDIA card, or an AMD Radeon RX 6600 or newer, when it works. Install the card's newest driver first.
+Without one, the app uses the processor, and everything works except the Qwen voices. More about [the app on Windows](docs/guide.md#good-to-know-about-windows).
 
 ### Linux
 

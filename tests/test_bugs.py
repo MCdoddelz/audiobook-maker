@@ -135,3 +135,9 @@ def test_ffmpeg_from_the_package_is_used_when_the_computer_has_none(monkeypatch)
     monkeypatch.setattr(ffmpeg.shutil, "which", lambda name: None)
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", types.SimpleNamespace(get_ffmpeg_exe=lambda: "own-ffmpeg"))
     assert ffmpeg.program() == "own-ffmpeg"
+
+
+def test_the_graphics_inside_the_processor_are_not_chosen():
+    cards = [types.SimpleNamespace(is_integrated=1, total_memory=16e9), types.SimpleNamespace(is_integrated=0, total_memory=8e9)]
+    cuda = types.SimpleNamespace(is_available=lambda: True, device_count=lambda: 2, get_device_properties=cards.__getitem__)
+    assert voices.best_card(types.SimpleNamespace(cuda=cuda)) == "cuda:1"

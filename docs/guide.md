@@ -120,8 +120,11 @@ bought from Amazon, and the newer KFX files cannot be read.
 - The app is in `%LOCALAPPDATA%\Programs\Audiobook Maker`, and your books, voices and settings are in `%LOCALAPPDATA%\audiobook-maker`.
   Paste such a path in the address bar of a folder window to go there. To remove the app, delete the first folder and the two shortcuts,
   one on the desktop and one in the Start menu. Your books stay until you delete the second folder too.
-- With an NVIDIA card, the installer adds what the Qwen voices need. That has not been tried on a real card yet. If you put in a card later, run the installer again.
-- Without one, the app reads with the Kokoro voices on the processor. **Find characters** and **Check for mistakes** work too, only slower.
+- The installer looks for an NVIDIA card or an AMD Radeon RX 6600 or newer, installs what it needs (about 9 GB of disk space for AMD), and tests it.
+  If the test fails, it sets the app up for the processor and tells you. Install the newest driver from [AMD](https://www.amd.com/support) or
+  [NVIDIA](https://www.nvidia.com/drivers), restart, and run the installer again. Do the same after you put in another card.
+- AMD supports the RX 7000 and 9000 series for this, on Windows 11. The RX 6000 series may work.
+- Without a card, the app reads with the Kokoro voices on the processor. **Find characters** and **Check for mistakes** work too, only slower.
 - **Find characters** needs [Ollama for Windows](https://ollama.com/download/windows). Install it, then run `ollama pull gemma4:12b-it-qat` in PowerShell.
 - Stop playing an audiobook before you make it again, because Windows does not replace a file that is in use.
 - If Windows blocks the app, Smart App Control may be on: it stops programs without a paid signature, and this app has none.

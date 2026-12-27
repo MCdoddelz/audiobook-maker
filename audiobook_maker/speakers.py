@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 
 from .speech import quotes
-from .voices import VoiceError, reason, say
+from .voices import VoiceError, best_card, reason, say
 
 REPOSITORY, REVISION = "gasmichel/ModernBookNLP", "d04801da0336dbec4e38126bc225f54563b1eb95"
 BASE_MODEL, BASE_REVISION = "answerdotai/ModernBERT-large", "45bb4654a4d5aaff24dd11d4781fa46d39bf8c13"
@@ -46,9 +46,7 @@ class SpeakerModel:
         self._compare.eval()
         self._device = "cpu"
         if device != "cpu" and torch.cuda.is_available():
-            index = max(range(torch.cuda.device_count()),
-                        key=lambda i: torch.cuda.get_device_properties(i).total_memory)
-            self._use(f"cuda:{index}")
+            self._use(best_card(torch))
 
     @property
     def device(self) -> str:
