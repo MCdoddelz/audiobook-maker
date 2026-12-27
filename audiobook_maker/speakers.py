@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 
 from .speech import quotes
-from .voices import VoiceError, reason, say
+from .voices import VoiceError, best_card, reason, say
 
 REPOSITORY, REVISION = "gasmichel/ModernBookNLP", "d04801da0336dbec4e38126bc225f54563b1eb95"
 BASE_MODEL, BASE_REVISION = "answerdotai/ModernBERT-large", "45bb4654a4d5aaff24dd11d4781fa46d39bf8c13"
