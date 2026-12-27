@@ -65,14 +65,14 @@
       <p id="cast-facts" class="muted"></p>
       <select id="all-voices" aria-label="Change all voices">
         <option value="" hidden>Change all voices</option>
-        <option value="fit">Main characters to the best fitting Qwen voices</option>
+        <option data-one="task" value="fit">Main characters to the best fitting Qwen voices</option>
         <option value="qwen">All to Qwen (more natural)</option>
         <option value="kokoro">All to Kokoro (faster)</option>
         <option value="series">The same as in the rest of the series</option>
-        <option value="own">Main characters to their own voices</option>
+        <option data-one="task" value="own">Main characters to their own voices</option>
       </select>
       <button id="add-person">Add character</button>
-      <button id="find">Find characters</button>
+      <button id="find" data-one="task">Find characters</button>
     </div>
     <ul id="people"></ul>
   </section>
@@ -120,8 +120,8 @@
         <input id="chapter-title" class="serif" aria-label="Chapter title" spellcheck="false">
         <span id="saved" class="muted" role="status"></span>
         <button id="view" title="See who says each line, and change it">Show speakers</button>
-        <button id="listen" title="Reads the text you have selected, or from where the cursor is">Listen</button>
-        <button id="again" title="Reads the sentences at the cursor in a new way, for the next time you make the audiobook">Read again</button>
+        <button id="listen" data-one="voice" title="Reads the text you have selected, or from where the cursor is">Listen</button>
+        <button id="again" data-one="voice" title="Reads the sentences at the cursor in a new way, for the next time you make the audiobook">Read again</button>
         <select id="more" aria-label="More for this chapter">
           <option value="" hidden>More</option>
           <option value="split" title="Starts a new chapter at the paragraph with the cursor">Split at the cursor</option>

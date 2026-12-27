@@ -113,7 +113,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/state")
     def state():
-        return jsonify(job=studio.job, engine=studio.engine(), queue=library.queue(), adding=adding,
+        return jsonify(job=studio.status(), preparing=studio.preparing(), engine=studio.engine(), queue=library.queue(), adding=adding,
                        ended=studio.ended, power=studio.power())
 
     @app.get("/api/voices")

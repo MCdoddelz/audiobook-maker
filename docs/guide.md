@@ -20,6 +20,8 @@ Everything the app can do. To install or update it, see the [front page](../READ
 - Add an EPUB, PDF, MOBI or AZW3 with the button, or drop it on the page. [`examples/test-book.epub`](../examples/test-book.epub) is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
+- The app does one thing at a time. While a voice is being prepared, or the app finds characters, makes a voice or checks for mistakes, the other
+  Listen buttons wait. Only while an audiobook is being read can you still listen to a voice; the two then take turns.
 - Under the title, the app estimates how long the audiobook takes to make: as it is, with all Qwen voices, and with all Kokoro voices. The first estimates are rough; the app then learns the speed of your computer.
 - **Pause** keeps what was read and frees the graphics card, usually within 15 seconds. **Resume** continues, also after you closed the app or restarted the computer. **Stop** throws the unfinished audiobook away.
 - Everything that was read is saved right away. If the app or the computer stops in the middle of a book, start the app again and press **Continue**; at most about the last minute is read again.

@@ -238,6 +238,17 @@ class Library:
             measured["no_gpu"] = no_gpu
             save_json(self.root / "speed.json", measured)
 
+    def step_times(self, state: str) -> list[float]:
+        """How many seconds the last steps of this kind took, such as describing one voice."""
+        return load_json(self.root / "steps.json", {}).get(state, [])
+
+    def remember_step(self, state: str, seconds: float):
+        """Two are kept, because the first one often includes a download."""
+        with self._lock:
+            times = load_json(self.root / "steps.json", {})
+            times[state] = [*times.get(state, []), round(max(seconds, 0.1), 1)][-2:]
+            save_json(self.root / "steps.json", times)
+
     # Books
 
     def add(self, path: Path, name: str = "", progress=lambda done, total: None) -> str:

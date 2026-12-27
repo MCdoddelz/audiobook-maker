@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import wave
+from contextlib import contextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -34,6 +35,7 @@ AGAIN = 2  # how often a Qwen piece with a mistake is read again
 WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers",
            "describing", "designing", "fitting")
 VOICES_AT_ONCE = 4
+STEPS = ("people", "fitting", "describing", "designing")  # these go in a few long steps
 TIME_TO_CANCEL = 60  # seconds before the computer turns off
 
 
@@ -87,6 +89,8 @@ class Studio:
         self._queue_on, self._jobs = False, 0
         self._voice_lock = threading.Lock()  # the engine speaks one piece at a time
         self._job_lock = threading.Lock()
+        self._one_voice = threading.Lock()  # held while a voice is prepared to listen to
+        self._step = None  # when the current long step began, how long it may take, and how much it does
         self._stop = threading.Event()
         self._give_up = False  # whether stopping also throws away what was read
         self.ended: list[dict] = []  # the last audiobooks that were finished or failed, for the messages
@@ -109,6 +113,25 @@ class Studio:
             self._device = device
         return self._narrator
 
+    @contextmanager
+    def _listening(self):
+        """Prepare one voice at a time, and none while a task needs the graphics card for something else.
+
+        While an audiobook is read this is possible, because the same voices take turns.
+        """
+        with self._job_lock:
+            if self.busy() and (self.job["kind"] != "audiobook" or self.job["state"] in ("loading", "checking")):
+                raise Invalid("The app is working on another task. Wait for it, or stop it first.")
+            if not self._one_voice.acquire(blocking=False):
+                raise Invalid("Another voice is being prepared. Wait until it is ready.")
+        try:
+            yield
+        finally:
+            self._one_voice.release()
+
+    def preparing(self) -> bool:
+        return self._one_voice.locked()
+
     def engine(self) -> dict:
         narrator = self._narrator
         return {"name": narrator.name if narrator else None, "notice": narrator.notice if narrator else None}
@@ -126,8 +149,11 @@ class Studio:
         # What was already read for the audiobook is played, so you hear exactly what is in it.
         files = [build.piece_path(work, text, voice, speed) if work else None for text, voice, _ in chosen]
         ready = [read_wav(path) if path and path.exists() else None for path in files]
-        new = iter(self.speak_many([(text, voice) for (text, voice, _), sound in zip(chosen, ready) if sound is None], speed)
-                   if any(sound is None for sound in ready) else [])
+        wanted = [(text, voice) for (text, voice, _), sound in zip(chosen, ready) if sound is None]
+        new = iter(())
+        if wanted:
+            with self._listening():
+                new = iter(self.speak_many(wanted, speed))
         sounds = [next(new) if sound is None else sound for sound in ready]
         out = io.BytesIO()
         with wave.open(out, "wb") as audio:
@@ -148,13 +174,27 @@ class Studio:
     def _begin(self, book_id, kind, chapter, work, *arguments):
         if self.busy():
             raise Invalid("The app is still working on another task. Wait for it, or stop it first.")
+        if kind != "audiobook" and self.preparing():
+            raise Invalid("A voice is being prepared. Wait until it is ready.")
         self._stop.clear()
+        self._step = None
         self._give_up = False
         self._stop_countdown()
         self._jobs += 1
         self.job = {"id": self._jobs, "book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
                     "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False, "before": 0}
         threading.Thread(target=self._run, args=(work, book_id, *arguments), daemon=True).start()
+
+    def status(self) -> dict | None:
+        """The job, with partly: how much of the current step is probably done, judged by how long it took before."""
+        job, step = self.job, self._step
+        if job is None:
+            return None
+        partly = None
+        if step and step[1] and job["state"] in STEPS:
+            began, expected, size = step
+            partly = min((time.monotonic() - began) / expected, 0.95) * size
+        return {**job, "partly": partly}
 
     def pause(self):
         """Stop reading, keep what was read, and give back the graphics card. The queue waits too."""
@@ -260,12 +300,21 @@ class Studio:
 
     def _progress(self, state):
         """Return a function that reports progress and the time left, and stops the job when asked to."""
-        job, began = self.job, None
+        job, began, step = self.job, None, None
+        usual = min(self._library.step_times(state), default=None) if state in STEPS else None
 
-        def progress(done, total, **more):
-            nonlocal began
+        def progress(done, total, size=1, **more):
+            """size is how much the step that starts now does."""
+            nonlocal began, step, usual
             if self._stop.is_set():
                 raise _Stopped
+            if state in STEPS:
+                now = time.monotonic()
+                if step:
+                    usual = now - step
+                    self._library.remember_step(state, usual)
+                step = now
+                self._step = (now, usual, size) if done < total else None
             if done == 0:
                 # The voice still has to load before it reads its first piece.
                 job.update(total=total, done=0, state="starting" if state == "reading" else state)
@@ -402,10 +451,10 @@ class Studio:
             save_json(known_file, known)
 
         def listen(paths):
+            self.job.update(state="loading", seconds_left=None, before=0, done=0, total=0)
             with self._voice_lock:  # make room on the graphics card
                 self._narrator = None
             _free_memory()
-            self.job.update(state="loading", seconds_left=None, before=0, done=0, total=0)
             listener = self._make_listener(self._library.settings()["device"])
             progress, done, total = self._progress("checking"), 0, sum(len(places[path][0]) for path in paths)
             began = time.monotonic()
@@ -495,7 +544,8 @@ class Studio:
         if kind(voice) != "qwen":
             raise Invalid("Kokoro reads the same words the same way every time. "
                           "Change the text, the voice or the pronunciation instead.")
-        sound, = self.speak_many([(text, voice)], speed, self._library.new_take(book_id))
+        with self._listening():
+            sound, = self.speak_many([(text, voice)], speed, self._library.new_take(book_id))
         build.write_wav(path, sound)
         _free_memory()
         return path
@@ -602,6 +652,7 @@ class Studio:
                 person = self._library.person(book, number)
                 self.job["chapter"] = person["name"]
                 yield number, person, book
+            progress(len(people), len(people))
         finally:
             ollama.unload()
 
@@ -654,13 +705,14 @@ class Studio:
         new = [n for n in people if kind == "voice" or not library.made_for(person(n))]
         progress = self._progress("designing")
         for at in range(0, len(new), VOICES_AT_ONCE):
-            progress(at, len(new))
+            progress(at, len(new), len(new[at:at + VOICES_AT_ONCE]))
             group = [person(n) for n in new[at:at + VOICES_AT_ONCE]]
             prompts = [p["own"]["prompt"] for p in group]
             with self._voice_lock:
                 clips = self._get_narrator().design(prompts, max(p["own"].get("made", 0) for p in group))
             for one, prompt, clip in zip(group, prompts, clips):
                 library.new_voice(book_id, one["id"], prompt, build.wav(clip))
+        progress(len(new), len(new))
         if kind == "voices":
             for number in people:
                 one = person(number)

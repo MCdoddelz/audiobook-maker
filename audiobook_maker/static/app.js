@@ -7,6 +7,8 @@ let book = null;      // the open book
 let current = 0;      // the open chapter
 let job = null;
 let sample = null;    // the sample that is playing
+let here = false;      // whether this page asked for the sample that is being prepared
+let preparing = false; // whether a sample is being prepared, here or in another tab
 let voices = [];      // groups of voices: Qwen and Kokoro, female and male
 let chapter = null;   // the open chapter as the speakers view shows it
 let part = "text";    // the open part of the book page: text, cast, words, details or mistakes
@@ -108,8 +110,12 @@ const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b)
 // Books
 
 function status(b) {
-  const making = job && job.book === b.id && job.kind === "audiobook";
-  if (making && working()) return ["gold", "Being made"];
+  if (working(b.id)) {
+    const share = progress();
+    const doing = { people: "Finding characters", speakers: "Finding speakers", fitting: "Choosing voices", describing: "Describing voices", designing: "Making voices" }[job.state]
+      || { audiobook: "Being made", cast: "Finding characters", fit: "Choosing voices" }[job.kind] || "Making voices";
+    return ["gold", share === null ? doing : `${doing}, ${Math.min(99, Math.floor(share * 100))}%`];
+  }
   const place = queue.indexOf(b.id);
   if (place >= 0) return ["gold", place ? `Waiting, number ${place + 1}` : "Waiting, next"];
   if (b.problem && !b.audio) return ["bad", "Failed"];
@@ -155,6 +161,7 @@ const showBooks = attempt(async () => {
       element("span", { className: "muted", textContent: duration(b.minutes) }),
       element("span", { className: `status ${colour}`, textContent: label })), line, remove);
   }));
+  $("list").books = books;
 });
 
 function drawQueue(books) {
@@ -438,7 +445,8 @@ const listen = attempt(async () => {
 async function play(button, wanted, get = () => api("POST", `/books/${book.id}/sample`, wanted)) {
   stopSample();
   const label = button.textContent;
-  button.disabled = true;
+  here = preparing = true;
+  drawOnce();
   button.textContent = "Preparing…";
   try {
     await flush();
@@ -446,6 +454,7 @@ async function play(button, wanted, get = () => api("POST", `/books/${book.id}/s
     sample = new Audio(URL.createObjectURL(sound));
     sample.reset = () => (button.textContent = label);
     sample.onended = stopSample;
+    sample.button = button;
     $("audio").pause();
     await sample.play();
     button.textContent = button === $("listen") ? "Stop listening" : "Stop";
@@ -454,13 +463,36 @@ async function play(button, wanted, get = () => api("POST", `/books/${book.id}/s
     button.textContent = label;
     throw error;
   } finally {
-    button.disabled = false;
+    here = preparing = false;
+    drawOnce();
+  }
+}
+
+// The app prepares one voice at a time, and does one task at a time. What a button needs is in data-one:
+// "clip" plays what is there already, "voice" lets a voice read something, and "task" starts a longer task.
+function blocked(needs) {
+  if (preparing) return true;
+  if (needs === "clip" || !working()) return false;
+  return needs === "task" || job.kind !== "audiobook" || ["loading", "checking"].includes(job.state);
+}
+
+function once(needs, button, off = () => false) {
+  button.dataset.one = needs;
+  button.off = off;
+  button.disabled = blocked(needs) || off();
+  return button;
+}
+
+function drawOnce() {
+  for (const button of document.querySelectorAll("[data-one]")) {
+    button.disabled = sample?.button !== button && (blocked(button.dataset.one) || Boolean(button.off?.()));
   }
 }
 
 function stopSample() {
   if (sample) { sample.pause(); URL.revokeObjectURL(sample.src); sample.reset(); }
   sample = null;
+  drawOnce();
 }
 
 // Characters
@@ -480,7 +512,7 @@ function select(options, value, label, action) {
 function listenButton(voice, who) {
   const button = element("button", { textContent: "Listen" });
   button.onclick = attempt(() => (button.textContent === "Stop" ? stopSample() : play(button, { voice, who })));
-  return button;
+  return once("voice", button);
 }
 
 function drawCast() {
@@ -508,7 +540,6 @@ function drawCast() {
   });
   $("find").textContent = book.cast.length ? "Find again" : "Find characters";
   $("find").className = book.cast.length ? "" : "primary";
-  $("find").disabled = Boolean(working());
 
   const standard = (field, name, note, count) => element("li", { className: "standard" },
     element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
@@ -608,7 +639,7 @@ const showVoices = attempt(async () => {
   $("voice-list").replaceChildren(...own.map((v) => {
     const hear = element("button", { textContent: "Listen" });
     hear.onclick = attempt(() => (hear.textContent === "Stop" ? stopSample() : play(hear, null, () => api("GET", `/own-voices/${v.voice}/clip`))));
-    return voiceRow(v, hear, element("span", { className: "muted", textContent: v.title, title: `Made for ${v.title}` }), showVoices);
+    return voiceRow(v, once("clip", hear), element("span", { className: "muted", textContent: v.title, title: `Made for ${v.title}` }), showVoices);
   }));
 });
 
@@ -621,15 +652,17 @@ function drawOwnVoice(person) {
   const text = element("textarea", { value: person.own.prompt, rows: 3, maxLength: 500, placeholder: "Write a prompt for the voice, such as: An old, tired wizard with a deep voice. Or press Add prompt, and Ollama writes one from the book." });
   text.setAttribute("aria-label", `Prompt for the voice of ${person.name}`);
   text.oninput = () => {
-    make.disabled = Boolean(working()) || !text.value.trim();
+    drawOnce();
     later({ key: `${castPath(person)}prompt`, path: castPath(person), changes: { prompt: text.value } });
   };
-  const write = element("button", { textContent: person.own.prompt ? "New prompt" : "Add prompt", title: "Ollama writes a prompt from what the book says about this character", disabled: Boolean(working()) });
+  const write = element("button", { textContent: person.own.prompt ? "New prompt" : "Add prompt", title: "Ollama writes a prompt from what the book says about this character" });
+  once("task", write);
   write.onclick = attempt(async () => {
     if (text.value.trim() && !(await ask("Replace this prompt with a new one from the book?", "Replace"))) return;
     await begin(`${castPath(person)}/describe`);
   });
-  const make = element("button", { className: "primary", textContent: person.own.voices.length ? "Make another voice" : "Make voice", disabled: Boolean(working()) || !text.value.trim() });
+  const make = element("button", { className: "primary", textContent: person.own.voices.length ? "Make another voice" : "Make voice" });
+  once("task", make, () => !text.value.trim());
   make.onclick = attempt(() => begin(`${castPath(person)}/voice`, { prompt: text.value }));
   const close = element("button", { className: "quiet", textContent: "Close", onclick: () => { describing = null; drawCast(); } });
   const versions = book.own_voices.filter((v) => person.own.voices.includes(v.voice)).map((v) => {
@@ -705,7 +738,7 @@ function drawWords(extra = null) {
     const button = element("button", { textContent: "Listen" });
     button.onclick = attempt(() => (button.textContent === "Stop" ? stopSample() : play(button, { word: word.value, sound: sound.value })));
     const remove = element("button", { className: "quiet", textContent: "Remove", onclick: () => saveWords(book.pronunciation.filter((w) => w !== entry)) });
-    return element("li", {}, word, sound, where, button, remove);
+    return element("li", {}, word, sound, where, once("voice", button), remove);
   }));
 }
 
@@ -729,7 +762,7 @@ function drawMistakes() {
     const fine = element("button", { className: "quiet", textContent: "It is fine", onclick: () => change("DELETE", path) });
     return element("li", {}, element("div", {}, mistake.text,
       element("small", { className: "muted", textContent: `Heard: ${mistake.heard || "nothing"}` }),
-      element("small", { className: "muted", textContent: mistake.chapter })), hear, again, fine);
+      element("small", { className: "muted", textContent: mistake.chapter })), once("clip", hear), once("voice", again), fine);
   }));
 }
 
@@ -808,6 +841,13 @@ const addPerson = attempt(async () => {
 
 // Progress
 
+// From 0 to 1, or null when it is not known. The app guesses how far a long step is by how long it took before.
+function progress() {
+  if (["starting", "loading"].includes(job.state) || !job.total) return null;
+  if (["describing", "designing", "fitting"].includes(job.state) && !job.done && job.partly === null) return null;
+  return (job.before + job.done + (job.partly || 0)) / (job.before + job.total);
+}
+
 function drawJob() {
   const mine = working(book.id);
   const paused = book.making && !mine && !queue.includes(book.id);
@@ -822,7 +862,7 @@ function drawJob() {
   else if (working() && !mine) $("make").textContent = "Add to queue";
   else $("make").textContent = book.audio ? "Make again" : "Make audiobook";
   $("again").hidden = !(estimate?.id === book.id && estimate.qwen_used);
-  $("find").disabled = Boolean(working());
+  drawOnce();
   if (paused) {
     const known = estimate?.id === book.id ? estimate : null;
     const failed = book.problem ? `Stopped by a problem: ${book.problem} ` : "Paused";
@@ -830,26 +870,28 @@ function drawJob() {
     $("job-bar").value = known ? known.done : 0;
   }
   if (!mine) return;
+  drawFacts();
   if (job.state === "writing") letGo();
-  const share = job.total ? (job.before + job.done) / (job.before + job.total) : 0;
+  const share = progress();
+  const percent = share === null ? "" : `, ${Math.min(99, Math.floor(share * 100))}%`;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
   $("job-text").textContent = {
-    checking: `Listening for mistakes${left}`,
-    repairing: `Reading ${job.total} ${job.total === 1 ? "sentence" : "sentences"} with a mistake again${left}`,
-    fitting: `Choosing a voice for ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${left}`,
-    describing: `Writing a prompt for the voice of ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${left}`,
-    designing: `Making ${job.total > 1 ? `${job.total} voices` : "the voice"}${left}. The first time, this downloads 4.5 GB…`,
+    checking: `Listening for mistakes${percent}${left}`,
+    repairing: `Reading ${job.total} ${job.total === 1 ? "sentence" : "sentences"} with a mistake again${percent}${left}`,
+    fitting: `Choosing a voice for ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${percent}${left}`,
+    describing: `Writing a prompt for the voice of ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${percent}${left}`,
+    designing: `Making ${job.total > 1 ? `${job.total} voices` : "the voice"}${percent}${left}${percent ? "" : ". The first time, this downloads 4.5 GB…"}`,
     starting: job.kind === "cast" ? "Starting Ollama…" : job.qwen ? "Starting the voices. The first time, Qwen downloads 4.5 GB…" : "Starting the voice…",
-    people: `Reading the book to find the characters${place}${left}`,
+    people: `Reading the book to find the characters${place}${percent}${left}`,
     loading: `Loading the model that ${job.kind === "cast" ? "finds the speakers" : "listens for mistakes"}. The first time, it downloads 1.6 GB…`,
-    speakers: `Finding out who says each line${place}${left}`,
-    reading: `Reading ${job.chapter}${left}`,
+    speakers: `Finding out who says each line${place}${percent}${left}`,
+    reading: `Reading ${job.chapter}${percent}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
   }[job.state];
   if (ending === job.kind) $("job-text").textContent = "Stopping…";
   else if (ending === "pause") $("job-text").textContent = "Finishing the current sentences, then pausing…";
-  if (["starting", "loading"].includes(job.state) || job.total === 1 && ["describing", "designing", "fitting"].includes(job.state)) $("job-bar").removeAttribute("value");
+  if (share === null) $("job-bar").removeAttribute("value");
   else $("job-bar").value = share;
 }
 
@@ -887,6 +929,8 @@ async function poll() {
     const before = job && { ...job };
     const state = await api("GET", "/state");
     job = state.job;
+    preparing = here || state.preparing;
+    drawOnce();
     if (state.engine.notice && state.engine.notice !== engine.notice) complain(new Error(state.engine.notice));
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
@@ -909,8 +953,13 @@ async function poll() {
       else if (before.kind === "voice" && job.state === "done") $("people").querySelector(".own-voices button:not(.star)")?.click();  // Listen
     } else if (book) { drawJob(); if (queued) drawFacts(); }
     if (!$("books").hidden && (queued || before && job && (before.state !== job.state || before.id !== job.id))) showBooks();
+    else if (!$("books").hidden && working()) {
+      const at = ($("list").books || []).findIndex((b) => b.id === job.book);
+      const shown = $("list").children[at]?.querySelector(".status");
+      if (shown) shown.textContent = status($("list").books[at])[1];
+    }
   } catch { /* the next action explains that the app is not running */ }
-  setTimeout(poll, working() || $("add").disabled || power.seconds !== null ? 700 : 3000);
+  setTimeout(poll, working() || preparing || $("add").disabled || power.seconds !== null ? 700 : 3000);
 }
 
 // Player
