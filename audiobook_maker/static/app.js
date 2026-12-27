@@ -876,6 +876,7 @@ function drawJob() {
   const percent = share === null ? "" : `, ${Math.min(99, Math.floor(share * 100))}%`;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
+  const slow = job.trouble ? `. This is slow, because the graphics card could not be used: ${job.trouble}` : "";
   $("job-text").textContent = {
     checking: `Listening for mistakes${percent}${left}`,
     repairing: `Reading ${job.total} ${job.total === 1 ? "sentence" : "sentences"} with a mistake again${percent}${left}`,
@@ -885,7 +886,7 @@ function drawJob() {
     starting: job.kind === "cast" ? "Starting Ollama…" : job.qwen ? "Starting the voices. The first time, Qwen downloads 4.5 GB…" : "Starting the voice…",
     people: `Reading the book to find the characters${place}${percent}${left}`,
     loading: `Loading the model that ${job.kind === "cast" ? "finds the speakers" : "listens for mistakes"}. The first time, it downloads 1.6 GB…`,
-    speakers: `Finding out who says each line${place}${percent}${left}`,
+    speakers: `Finding out who says each line${place}${percent}${left}${slow}`,
     reading: `Reading ${job.chapter}${percent}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
   }[job.state];

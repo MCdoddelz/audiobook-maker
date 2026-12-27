@@ -182,7 +182,7 @@ class Studio:
         self._stop_countdown()
         self._jobs += 1
         self.job = {"id": self._jobs, "book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
-                    "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False, "before": 0}
+                    "chapter": chapter, "seconds_left": None, "error": None, "device": None, "trouble": None, "qwen": False, "before": 0}
         threading.Thread(target=self._run, args=(work, book_id, *arguments), daemon=True).start()
 
     def status(self) -> dict | None:
@@ -603,7 +603,7 @@ class Studio:
         total = sum(map(len, texts.values()))
         for number, text in texts.items():
             speakers[number] = attribute(text, people, model, lambda done, windows: progress(
-                before + len(text) * done // windows, total))
+                before + len(text) * done // windows, total, device=model.device, trouble=model.trouble))
             before += len(text)
         new = self._library.set_cast(book_id, people, texts, speakers)
         del model

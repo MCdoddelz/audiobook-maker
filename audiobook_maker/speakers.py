@@ -44,9 +44,11 @@ class SpeakerModel:
         self._compare.load_state_dict(_part(weights, "proj."))
         self._reader.eval()
         self._compare.eval()
-        self._device = "cpu"
+        self.trouble = None  # why the graphics card is not used
+        self._device = self._card = "cpu"
         if device != "cpu" and torch.cuda.is_available():
-            self._use(best_card(torch))
+            self._card = best_card(torch)
+            self._use(self._card)
 
     @property
     def device(self) -> str:
@@ -59,14 +61,31 @@ class SpeakerModel:
 
     def scores(self, text, speech, mentions):
         """How well each mention fits as the speaker of each quotation: one row per quotation."""
+        if self._device != self._card:  # its memory was full before, but another program may be done with it now
+            self._try_card(self._use, self._card)
+        if self._device != "cpu":
+            found = self._try_card(self._scores, text, speech, mentions)
+            if found is not None:
+                self.trouble = None
+                return found
+        return self._scores(text, speech, mentions)
+
+    def _try_card(self, work, *details):
+        """Do this on the graphics card. If that fails, go on with the CPU and return None."""
         try:
-            return self._scores(text, speech, mentions)
+            return work(*details)
         except RuntimeError as error:
-            if self._device == "cpu":
-                raise
-            say(f"The graphics card could not be used ({reason(error)}). Continuing on the CPU.")
-            self._use("cpu")
-            return self._scores(text, speech, mentions)
+            full = isinstance(error, self._torch.OutOfMemoryError)
+            trouble = "its memory is full" if full else reason(error)
+            if trouble != self.trouble:
+                say(f"The graphics card could not be used ({reason(error)}). Continuing on the CPU.")
+            self.trouble = trouble
+            if not full:
+                self._card = "cpu"  # it will not work the next time either
+        # Outside the "except", because the error holds on to the memory that was in use.
+        self._use("cpu")
+        self._torch.cuda.empty_cache()
+        return None
 
     def _scores(self, text, speech, mentions):
         torch = self._torch

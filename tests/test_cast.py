@@ -80,6 +80,7 @@ class Ollama:
 class Nearest:
     """Stands in for the speaker model: the nearest mention after the quotation speaks."""
     device = "CPU"
+    trouble = None
 
     def __init__(self, device="cpu"):
         pass
