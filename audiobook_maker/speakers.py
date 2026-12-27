@@ -33,7 +33,9 @@ class SpeakerModel:
         say("Loading the model that finds the speakers (the first time, it downloads 1.6 GB)...")
         self._torch = torch
         weights = load_file(hf_hub_download(REPOSITORY, "ModernBERT_T2000.safetensors", revision=REVISION))
-        config = ModernBertConfig.from_pretrained(BASE_MODEL, revision=BASE_REVISION, attn_implementation="sdpa")
+        # Not compiled, because that writes to ~/.triton, and in Docker the app may not write there.
+        config = ModernBertConfig.from_pretrained(BASE_MODEL, revision=BASE_REVISION, attn_implementation="sdpa",
+                                                  reference_compile=False)
         self._tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL, revision=BASE_REVISION)
         self._reader = ModernBertModel(config)
         self._reader.load_state_dict(_part(weights, "bert."))

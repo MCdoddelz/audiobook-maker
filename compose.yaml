@@ -17,6 +17,7 @@ services:
       HF_HOME: ${MODELS}
       MIOPEN_USER_DB_PATH: ${CACHE}/miopen
       MIOPEN_CUSTOM_CACHE_DIR: ${CACHE}/miopen
+      TRITON_CACHE_DIR: ${CACHE}/triton
       AUDIOBOOK_MAKER_POWER: ${DATA}/audiobook-maker/power
       OLLAMA_HOST: ${OLLAMA_HOST:-localhost:11434}
     # The folders have the same place inside as outside, so the library works with and without Docker.
