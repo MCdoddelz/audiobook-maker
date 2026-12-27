@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .files import patiently
+from .files import patiently, plain_path
 
 SAMPLE_RATE = 24000
 DEFAULT_VOICE = "af_heart"
@@ -100,9 +100,17 @@ def best_card(torch) -> str:
     return f"cuda:{index}"
 
 
+def _prepare_espeak():
+    """eSpeak tells how unusual words sound. Both versions of Kokoro ask this package where its files are."""
+    import espeakng_loader
+    folder = str(plain_path(Path(espeakng_loader.get_data_path())))
+    espeakng_loader.get_data_path = lambda: folder
+
+
 class GpuEngine:
     def __init__(self):
         _hide_library_warnings()
+        _prepare_espeak()
         import torch
         from kokoro import KModel
 
@@ -131,6 +139,7 @@ class CpuEngine:
     name = "CPU"
 
     def __init__(self):
+        _prepare_espeak()
         from kokoro_onnx import Kokoro
 
         folder = _model_folder()

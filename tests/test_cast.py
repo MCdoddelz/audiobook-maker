@@ -193,7 +193,7 @@ def test_set_speakers_by_hand(web):
 
 def test_books_from_older_versions_open(web):
     path = web.library.folder(web.book[-12:]) / "book.json"
-    book = json.loads(path.read_text())
+    book = json.loads(path.read_text(encoding="utf-8"))
     for key in ("cast", "female", "male"):
         del book[key]
     for chapter in book["chapters"]:

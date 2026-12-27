@@ -1,6 +1,7 @@
 """Save files so that a crash or a power cut leaves the old one or the new one, never half of one."""
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -33,3 +34,15 @@ def save_json(path: Path, data):
 
 def load_json(path: Path, otherwise=None):
     return json.loads(patiently(path.read_bytes)) if path.exists() else otherwise
+
+
+def plain_path(folder: Path) -> Path:
+    """A folder with the same files that programs written in C can open.
+
+    On Windows, eSpeak and Tesseract cannot use a path with letters such as ø, which a user name can have.
+    """
+    if os.name != "nt" or str(folder).isascii():
+        return folder
+    copy = Path(os.environ["PROGRAMDATA"]) / "audiobook-maker" / folder.name
+    shutil.copytree(folder, copy, dirs_exist_ok=True)
+    return copy

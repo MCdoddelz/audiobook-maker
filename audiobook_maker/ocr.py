@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pypdfium2
 
 from .book import BookError
+from .files import plain_path
 from .voices import download
 
 LANGUAGE_URL = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/eng.traineddata"
@@ -29,6 +30,7 @@ def read_pages(path, progress) -> list[list]:
     except ImportError:
         raise BookError("Reading scanned pages needs one more package. Install the app again to add it.") from None
     folder = download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent
+    folder = plain_path(folder)
     os.environ["OMP_THREAD_LIMIT"] = "1"  # pages are read side by side instead
     own = threading.local()
     readers = []

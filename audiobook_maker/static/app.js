@@ -125,6 +125,7 @@ async function removeBook(b) {
     b.audio ? "Also delete the finished audiobook from your computer" : "");
   if (!answer) return false;
   await flush();
+  letGo();
   await api("DELETE", `/books/${b.id}${answer.extra ? "?audio=1" : ""}`);
   return true;
 }
@@ -829,6 +830,7 @@ function drawJob() {
     $("job-bar").value = known ? known.done : 0;
   }
   if (!mine) return;
+  if (job.state === "writing") letGo();
   const share = job.total ? (job.before + job.done) / (job.before + job.total) : 0;
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
@@ -921,6 +923,14 @@ function loadPlayer() {
   audio.src = `/api/books/${book.id}/audio?${Date.now()}`;
   $("download").href = `/api/books/${book.id}/audio?download`;
   $("player").title = `Saved as ${book.audio}`;
+}
+
+// Windows does not replace or delete a file that the player still has open.
+function letGo() {
+  const audio = $("audio");
+  if (!audio.hasAttribute("src")) return;
+  audio.removeAttribute("src");
+  audio.load();
 }
 
 function drawPlayer() {

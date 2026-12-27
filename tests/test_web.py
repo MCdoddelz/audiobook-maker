@@ -65,6 +65,7 @@ def test_edit_make_and_remake_only_changes(web):
     assert data["audio"].endswith("Tea; a = Story.m4b") and not data["changed"]
     part = web.get(f"{book}/audio", headers={"Range": "bytes=0-9"})
     assert part.status_code == 206 and len(part.data) == 10
+    part.close()  # Windows does not replace a file that is open
 
     Narrator.spoken.clear()
     web.patch(f"{book}/chapters/1", json={"text": "One\n\nKept sentence.\n\nNew line."})

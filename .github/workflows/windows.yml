@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - run: choco install ffmpeg -y --no-progress  # for ffprobe
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
   install:
@@ -35,6 +36,8 @@ jobs:
         shell: powershell
         run: |
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
+          $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
+          New-Item -ItemType Directory -Force $env:TEMP | Out-Null
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\python.exe" tests\windows_book.py
           exit $LASTEXITCODE
