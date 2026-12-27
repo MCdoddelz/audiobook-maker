@@ -1,5 +1,5 @@
 """The books, text edits and settings kept between sessions."""
-import json
+import itertools
 import os
 import re
 import shutil
@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .book import Chapter, read_book
 from .cast import VOICES, change_all, free_voice, give_voices, new_person, own_voices, suggest, voice_of
-from .describe import LONGEST
+from .describe import LONGEST, short
+from .files import load_json, save, save_json
 from .people import DEFAULT_MODEL
 from .pieces import plan, sentences
 from .pronounce import contains, plain_number, pronounce
@@ -20,7 +21,6 @@ from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
 MEASURED_LIMIT = 20000  # units of effort
-OWN_VOICES = 6  # how many described voices to keep for a character
 
 
 class Invalid(Exception):
@@ -28,7 +28,8 @@ class Invalid(Exception):
 
 
 def valid_voice(value):
-    if value not in ENGLISH_VOICES and value not in QWEN_VOICES:
+    own = isinstance(value, str) and re.fullmatch(rf"{OWN}\w+", value) and own_clip(value).exists()
+    if value not in ENGLISH_VOICES and value not in QWEN_VOICES and not own:
         raise Invalid("That voice does not exist.")
     return value
 
@@ -98,20 +99,13 @@ CHAPTER_FIELDS = {"title": _line, "text": _text, "include": _flag}
 PERSON_FIELDS = {"name": _line, "gender": _gender, "main": _flag, "voice": _own_voice}
 
 
+VOICE_FIELDS = {"name": _line, "note": _prompt, "favorite": _flag}
+
+
 def _apply(target, changes, rules):
     if not isinstance(changes, dict) or not changes or set(changes) - set(rules):
         raise Invalid("Unknown setting.")
     target.update({key: rules[key](value) for key, value in changes.items()})
-
-
-def _write_json(path: Path, data):
-    partial = path.with_suffix(".part")
-    partial.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    partial.replace(path)
-
-
-def _read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def words(text: str) -> int:
@@ -164,6 +158,11 @@ def example_line(book: dict, who: int) -> str:
     return max((line for line in lines if len(line) < 200), key=len, default="")
 
 
+def _voices_in(book) -> set:
+    """The voices that a book, or the settings for new books, use."""
+    return {book["voice"], book["female"], book["male"], *(p["voice"] for p in book.get("cast", ()) if p["main"])}
+
+
 def _set_text(chapter, text):
     chapter["speakers"] = follow_edit(chapter["text"], text, chapter["speakers"])
     chapter["text"] = text
@@ -175,26 +174,27 @@ class Library:
         self._books = self.root / "books"
         self._books.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._move_old_voices()
 
     # Settings
 
     def settings(self) -> dict:
         path = self.root / "settings.json"
-        saved = _read_json(path) if path.exists() else {}
+        saved = load_json(path, {})
         return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
 
     def change_settings(self, changes) -> dict:
         with self._lock:
             settings = self.settings()
             _apply(settings, changes, SETTINGS)
-            _write_json(self.root / "settings.json", settings)
+            save_json(self.root / "settings.json", settings)
             return settings
 
     # Reading speed, for the estimates
 
     def measured(self) -> dict:
         path = self.root / "speed.json"
-        return _read_json(path) if path.exists() else {}
+        return load_json(path, {})
 
     def measure(self, key: str, effort: float, seconds: float, no_gpu: bool):
         """Remember how long reading took. Newer measurements count more than older ones."""
@@ -204,7 +204,7 @@ class Library:
             keep = min(1, MEASURED_LIMIT / before[0]) if before[0] else 0
             measured[key] = (before[0] * keep + effort, before[1] * keep + seconds)
             measured["no_gpu"] = no_gpu
-            _write_json(self.root / "speed.json", measured)
+            save_json(self.root / "speed.json", measured)
 
     # Books
 
@@ -221,8 +221,8 @@ class Library:
         partial.mkdir()
         if book.cover:
             (partial / "cover").write_bytes(book.cover)
-        _write_json(partial / "original.json", chapters)
-        _write_json(partial / "book.json", {
+        save_json(partial / "original.json", chapters)
+        save_json(partial / "book.json", {
             "title": book.title, "author": book.author, "voice": settings["voice"], "speed": settings["speed"],
             "female": settings["female"], "male": settings["male"], "cast": [], "chapters": labelled, "audio": None, "made_from": None})
         partial.rename(self._books / book_id)
@@ -235,7 +235,7 @@ class Library:
         return folder
 
     def get(self, book_id: str) -> dict:
-        book = _read_json(self.folder(book_id) / "book.json")
+        book = load_json(self.folder(book_id) / "book.json")
         if "cast" not in book:  # added before version 0.4
             settings = self.settings()
             book.update(cast=[], female=settings["female"], male=settings["male"])
@@ -249,7 +249,7 @@ class Library:
 
     def _words(self, book) -> list[dict]:
         path = self.root / "pronunciation.json"
-        shared = _read_json(path) if path.exists() else []
+        shared = load_json(path, [])
         own = book.get("own_words", [])
         names = {word for word, _ in own}
         return ([{"word": word, "sound": sound, "everywhere": False} for word, sound in own]
@@ -263,7 +263,7 @@ class Library:
         for entry in words:
             found[_line(entry.get("word"))] = (_line(entry.get("sound")), _flag(entry.get("everywhere", False)))
         with self._lock:
-            _write_json(self.root / "pronunciation.json", [(w, s) for w, (s, everywhere) in found.items() if everywhere])
+            save_json(self.root / "pronunciation.json", [(w, s) for w, (s, everywhere) in found.items() if everywhere])
             self._change(book_id, lambda book: book.update(
                 own_words=[(w, s) for w, (s, everywhere) in found.items() if not everywhere]))
             return self.get(book_id)
@@ -276,7 +276,7 @@ class Library:
         with self._lock:
             book = self.get(book_id)
             change(book)
-            _write_json(self.folder(book_id) / "book.json", {k: v for k, v in book.items() if k not in ("words", "sounds")})
+            save_json(self.folder(book_id) / "book.json", {k: v for k, v in book.items() if k not in ("words", "sounds")})
             return book
 
     def change_book(self, book_id, changes) -> dict:
@@ -299,7 +299,7 @@ class Library:
         return self._change(book_id, change)
 
     def restore_chapter(self, book_id, number: int) -> dict:
-        original = self.chapter(_read_json(self.folder(book_id) / "original.json"), number)
+        original = self.chapter(load_json(self.folder(book_id) / "original.json"), number)
 
         def change(book):
             chapter = self.chapter(book["chapters"], number)
@@ -347,32 +347,93 @@ class Library:
             own = own_voices(person)
             if "prompt" in rest:
                 person["own"] = {**own, "prompt": _prompt(rest.pop("prompt"))}
-            if str(rest.get("voice")).startswith(OWN):
-                if rest["voice"] not in [made["voice"] for made in own["voices"]]:
-                    raise Invalid("That voice no longer exists. Make it again.")
-                person["voice"] = rest.pop("voice")
             if rest:
                 _apply(person, rest, PERSON_FIELDS)
         return self._change(book_id, change)
 
-    def new_voice(self, book_id, number, prompt: str, save) -> str:
-        """Keep a voice that was made from a description. save(path) stores its clip."""
-        voice = f"{OWN}{book_id}_{uuid.uuid4().hex[:12]}"
+    # Voices made from a prompt. A book has its own, and favorites can be used in every book.
+
+    def own_voices(self) -> dict:
+        return load_json(self.root / "own_voices.json", {})
+
+    def _change_voices(self, change):
+        with self._lock:
+            voices = self.own_voices()
+            change(voices)
+            save_json(self.root / "own_voices.json", voices)
+
+    def voices_for(self, book_id, book) -> list[dict]:
+        """The voices this book can use, newest first."""
+        used = _voices_in(book)
+        return [{"voice": voice, **about} for voice, about in reversed(self.own_voices().items())
+                if about["favorite"] or about["book"] == book_id or voice in used]
+
+    def made_for(self, person) -> list[str]:
+        """The voices that were made for this person, oldest first."""
+        known = self.own_voices()
+        return [voice for voice in own_voices(person)["voices"] if voice in known]
+
+    def new_voice(self, book_id, number, prompt: str, clip: bytes) -> str:
+        """Keep a voice that was made from a prompt, named after the character."""
+        voice = f"{OWN}{uuid.uuid4().hex[:12]}"
         own_clip(voice).parent.mkdir(exist_ok=True)
-        save(own_clip(voice))
+        save(own_clip(voice), clip)
 
         def change(book):
             person = self.person(book, number)
             own = own_voices(person)
-            made = [*own["voices"], {"voice": voice, "prompt": prompt, "number": own.get("made", 0) + 1}]
-            used = {person["voice"], *(m["voice"] for m in made[-OWN_VOICES:])}
-            for old in made:
-                if old["voice"] not in used:
-                    own_clip(old["voice"]).unlink(missing_ok=True)
-            person["own"] = {"prompt": prompt, "made": own.get("made", 0) + 1,
-                             "voices": [m for m in made if m["voice"] in used]}
+            self._add_voice(voice, person["name"], prompt, book_id, book)
+            person["own"] = {"prompt": prompt, "made": own.get("made", 0) + 1, "voices": [*own["voices"], voice]}
         self._change(book_id, change)
         return voice
+
+    def _add_voice(self, voice, name, prompt, book_id, book):
+        taken = {about["name"] for about in self.voices_for(book_id, book)}
+        names = (name if number == 1 else f"{name} {number}" for number in itertools.count(1))
+        about = {"name": next(n for n in names if n not in taken), "note": short(prompt), "prompt": prompt,
+                 "favorite": False, "book": book_id, "title": book["title"]}
+        self._change_voices(lambda voices: voices.setdefault(voice, about))
+
+    def change_voice(self, voice, changes):
+        def change(voices):
+            if voice not in voices:
+                raise Invalid("That voice no longer exists.")
+            _apply(voices[voice], changes, VOICE_FIELDS)
+        self._change_voices(change)
+
+    def remove_voice(self, voice):
+        with self._lock:
+            if voice in _voices_in(self.settings()):
+                raise Invalid("New books use this voice. Choose another one in Settings first.")
+            for book_id in self.ids():
+                book = self.get(book_id)
+                if voice in _voices_in(book):
+                    raise Invalid(f"“{book['title']}” uses this voice. Choose another one there first.")
+            self._change_voices(lambda voices: voices.pop(voice, None))
+            if voice.startswith(OWN):
+                own_clip(voice).unlink(missing_ok=True)
+
+    def _move_old_voices(self):
+        """Until version 0.9, a voice was kept with its character, and only that character could use it."""
+        for book_id in self.ids():
+            book = self.get(book_id)
+            old = [(person, made) for person in book["cast"] for made in own_voices(person)["voices"] if isinstance(made, dict)]
+            if not old:
+                continue
+            folder = self.folder(book_id) / "voices"
+            for person, made in old:
+                clip = folder / f"{made['voice'].rpartition('_')[2]}.wav"
+                if clip.exists():
+                    own_clip(made["voice"]).parent.mkdir(exist_ok=True)
+                    save(own_clip(made["voice"]), clip.read_bytes())
+                    self._add_voice(made["voice"], person["name"], made["prompt"], book_id, book)
+
+            def change(book):
+                for person in book["cast"]:
+                    if "own" in person:
+                        person["own"]["voices"] = [m["voice"] if isinstance(m, dict) else m for m in person["own"]["voices"]]
+            self._change(book_id, change)
+            shutil.rmtree(folder, ignore_errors=True)
 
     def remove_person(self, book_id, number, into=None) -> dict:
         """Remove a character, or join them with another one, who then says their lines."""
@@ -442,11 +503,11 @@ class Library:
     def queue(self) -> list[str]:
         path = self.root / "queue.json"
         known = self.ids()
-        return [book_id for book_id in (_read_json(path) if path.exists() else []) if book_id in known]
+        return [book_id for book_id in load_json(path, []) if book_id in known]
 
     def set_queue(self, book_ids):
         with self._lock:
-            _write_json(self.root / "queue.json", list(dict.fromkeys(book_ids)))
+            save_json(self.root / "queue.json", list(dict.fromkeys(book_ids)))
 
     def begin(self, book_id):
         """Mark the audiobook as being made. The mark stays when the job is paused or the app is closed."""
@@ -464,7 +525,10 @@ class Library:
         self._change(book_id, change)
 
     def remove(self, book_id, with_audio=False):
-        """Forget the book. The finished audiobook stays in the output folder unless with_audio is set."""
+        """Forget the book, and the voices made for it that are no favorites and not used by another book.
+
+        The finished audiobook stays in the output folder unless with_audio is set.
+        """
         with self._lock:
             audio = self.get(book_id)["audio"]
             if with_audio and audio:
@@ -477,6 +541,12 @@ class Library:
                     if not any(folder.iterdir()):
                         folder.rmdir()
             shutil.rmtree(self.folder(book_id))
+            for voice, about in self.own_voices().items():
+                if about["book"] == book_id and not about["favorite"]:
+                    try:
+                        self.remove_voice(voice)
+                    except Invalid:  # still in use
+                        pass
 
     # Files
 

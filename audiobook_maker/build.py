@@ -1,5 +1,6 @@
 """Generate the speech piece by piece and join it into audiobook files."""
 import hashlib
+import io
 import os
 import re
 import subprocess
@@ -12,6 +13,7 @@ import numpy as np
 from .voices import SAMPLE_RATE, kind
 
 AAC_FRAME = 1024
+WAV_HEADER = 44  # bytes
 QWEN_AT_ONCE = 16
 QWEN_WINDOW = 8 * QWEN_AT_ONCE
 CHECKED = "checked.json"  # in the folder with the speech: what the mistake check heard
@@ -23,14 +25,29 @@ class BuildError(Exception):
     """ffmpeg could not write the audiobook."""
 
 
-def write_wav(path: Path, audio: np.ndarray):
-    partial = path.with_suffix(".part")
-    with wave.open(str(partial), "wb") as out:
+def wav(audio: np.ndarray) -> bytes:
+    content = io.BytesIO()
+    with wave.open(content, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(SAMPLE_RATE)
         out.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+    return content.getvalue()
+
+
+def write_wav(path: Path, audio: np.ndarray):
+    partial = path.with_suffix(".part")
+    partial.write_bytes(wav(audio))
     partial.replace(path)
+
+
+def _is_whole(path: Path) -> bool:
+    """A power cut can leave files that are empty or cut off."""
+    try:
+        with wave.open(str(path), "rb") as source:
+            return source.getnframes() * 2 + WAV_HEADER == path.stat().st_size
+    except (wave.Error, EOFError):
+        return False
 
 
 def _frames(path: Path) -> bytes:
@@ -73,13 +90,16 @@ def batches(todo):
 
 
 def generate(plans, narrator, speed, work: Path, progress, cost=effort) -> list[Path]:
-    """Return one WAV per chapter. Finished pieces are kept, so a stopped job resumes.
+    """Return one WAV per chapter. Finished pieces are kept, so a stopped or crashed job resumes.
 
     A plan is a list of (text, voice, seconds of silence after it), from pieces.plan.
     progress(done, total, chapter number) is called as pieces finish, counting only what still had
     to be read, measured by cost(batch). It may raise to stop the job.
     """
     work.mkdir(parents=True, exist_ok=True)
+    for path in work.glob("*.wav"):
+        if not _is_whole(path):
+            path.unlink()
     todo = list(batches(missing(plans, speed, work)))
     done, total, chapter, results = 0, sum(map(cost, todo)), 1, []
     progress(0, total, 1)

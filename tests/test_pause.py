@@ -46,6 +46,25 @@ def test_pause_and_resume_after_closing_the_app(web, book):  # noqa: F811
     assert not again.get(book).json["making"] and again.get(book).json["audio"]
 
 
+def test_a_power_cut_costs_only_the_damaged_pieces(web, book, tmp_path):  # noqa: F811
+    begin(web, book, 6)
+    web.post("/api/pause")
+    finish(web)
+    pieces = sorted((web.tmp / "data").rglob("speech/*.wav"))
+    read = len(pieces)
+    pieces[0].write_bytes(b"")
+    pieces[1].write_bytes(pieces[1].read_bytes()[:-50])
+    (pieces[2].parent / "half.part").write_bytes(b"x")
+    assert 0 < web.get("/api/books").json[0]["done"] < 1
+
+    library = Library(web.tmp / "data")
+    again = create_app(library, Studio(library, Narrator)).test_client()
+    Narrator.spoken.clear()
+    again.post(f"{book}/make")
+    assert finish(again)["state"] == "done"
+    assert len(Narrator.spoken) == 12 - read + 2
+
+
 def test_stop_throws_away_what_was_read(web, book):  # noqa: F811
     begin(web, book)
     web.post(f"{book}/stop")

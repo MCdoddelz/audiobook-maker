@@ -92,10 +92,14 @@ function fill(select, options, value) {
   select.value = value;
 }
 
+const ownLabel = (v) => `${v.name} (Own${v.note ? `, ${v.note}` : ""})`;
+const ownOptions = (own) => own.map((v) => [v.voice, ownLabel(v)]);
+
 // Voices for a menu. A menu for a man or a woman starts with the voices that fit.
-function voiceMenu(gender) {
+function voiceMenu(gender, own = []) {
+  const mine = own.length ? [{ name: "Your own voices", voices: ownOptions(own) }] : [];
   const fits = voices.filter((group) => group.gender === gender);
-  return [...fits, ...voices.filter((group) => group.gender !== gender)].map((group) => ({ group: group.name, options: group.voices }));
+  return [...mine, ...fits, ...voices.filter((group) => group.gender !== gender)].map((group) => ({ group: group.name, options: group.voices }));
 }
 const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b).map((s) => [s, `${s}×`]);
 
@@ -107,13 +111,13 @@ function status(b) {
   const place = queue.indexOf(b.id);
   if (place >= 0) return ["gold", place ? `Waiting, number ${place + 1}` : "Waiting, next"];
   if (b.problem && !b.audio) return ["bad", "Failed"];
-  if (b.making) return ["warn", "Paused"];
+  if (b.making) return ["warn", b.done === undefined ? "Paused" : `Paused, ${Math.floor(b.done * 100)}% saved`];
   if (b.audio) return b.changed ? ["warn", "Edited since"] : ["good", "Ready"];
   return ["none", "Not made yet"];
 }
 
 async function removeBook(b) {
-  const answer = await ask(`Remove “${b.title}” and your changes to it from the library?`, "Remove",
+  const answer = await ask(`Remove “${b.title}” and your changes to it from the library? Voices you made for it are deleted too, except favorites.`, "Remove",
     b.audio ? "Also delete the finished audiobook from your computer" : "");
   if (!answer) return false;
   await flush();
@@ -133,7 +137,7 @@ const showBooks = attempt(async () => {
     const remove = element("button", { className: "quiet", textContent: "Remove", onclick: attempt(async () => { if (await removeBook(b)) await showBooks(); }) });
     remove.setAttribute("aria-label", `Remove ${b.title}`);
     const waits = queue.includes(b.id);
-    const line = element("button", { className: "line", textContent: waits ? "Leave queue" : "Add to queue" });
+    const line = element("button", { className: "line", textContent: waits ? "Leave queue" : b.making && !working() ? "Continue" : "Add to queue" });
     line.style.visibility = working(b.id) ? "hidden" : "";
     line.title = waits ? "" : "Makes this audiobook when the ones before it are ready";
     line.onclick = attempt(async () => {
@@ -234,7 +238,7 @@ const openBook = attempt(async (id) => {
 });
 
 function drawBook() {
-  $("voice").value = book.voice;
+  fill($("voice"), voiceMenu("", book.own_voices), book.voice);
   fill($("speed"), speeds(book.speed), book.speed);
   drawFacts();
   drawChapters();
@@ -426,7 +430,7 @@ function drawCast() {
   const standard = (field, name, note, count) => element("li", { className: "standard" },
     element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
     element("span", { className: "muted", textContent: count }), element("span"),
-    select(voiceMenu(field), book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
+    select(voiceMenu(field, book.own_voices), book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
     listenButton(book[field]), element("span"));
 
   $("people").replaceChildren(
@@ -443,7 +447,8 @@ function drawPerson(person) {
   const standard = person.gender === "unknown" ? "Same as narrator" : `Standard ${person.gender} voice`;
   const own = person.gender === "unknown" ? [] : [["narrator", "Same as narrator"]];
   const chosen = !person.main ? "standard" : person.voice || (own.length ? "narrator" : "standard");
-  const ready = person.own.voices.map((v) => [v.voice, `Own voice ${v.number}`]);
+  const isFor = (v) => person.own.voices.includes(v.voice);
+  const ready = ownOptions([...book.own_voices.filter(isFor), ...book.own_voices.filter((v) => !isFor(v))]);
   const choose = (value) => (value === "describe" ? openOwnVoice(person) : change("PATCH", castPath(person),
     value === "standard" ? { main: false, voice: null } : { main: true, voice: value === "narrator" ? null : value }));
   const others = book.cast.filter((p) => p !== person);
@@ -461,7 +466,7 @@ function drawPerson(person) {
     element("div", {}, name, element("small", { textContent: [person.storyteller ? "Tells the story" : "", ...person.aliases].filter(Boolean).join(", ") })),
     element("span", { className: "muted", textContent: lineCount(person.lines) }),
     select(GENDERS, person.gender, `Gender of ${person.name}`, (gender) => change("PATCH", castPath(person), { gender })),
-    select([["standard", standard], ...own, { group: "Own voice", options: [...ready, ["describe", "Describe a voice…"]] }, ...voiceMenu(person.gender)], chosen, `Voice of ${person.name}`, choose),
+    select([["standard", standard], ...own, { group: "Your own voices", options: [...ready, ["describe", "Describe a voice…"]] }, ...voiceMenu(person.gender)], chosen, `Voice of ${person.name}`, choose),
     listenButton(used, person.id), more);
 }
 
@@ -473,6 +478,56 @@ async function begin(path, body = {}) {
   job = (await api("GET", "/state")).job;
   drawBook();
 }
+
+const reloadBook = async () => { book = await api("GET", `/books/${book.id}`); drawBook(); };
+
+// A voice of your own, to rename, listen to, use, mark as favorite or delete.
+function voiceRow(v, listen, use, reload) {
+  const path = `/own-voices/${v.voice}`;
+  const field = (name, label, placeholder) => {
+    const input = element("input", { value: v[name], placeholder, spellcheck: false, maxLength: 60 });
+    input.setAttribute("aria-label", label);
+    input.onchange = attempt(async () => {
+      if (name === "name" && !input.value.trim()) { input.value = v.name; return; }
+      await api("PATCH", path, { [name]: input.value });
+      v[name] = input.value.trim();
+      for (const option of document.querySelectorAll(`option[value="${v.voice}"]`)) option.textContent = ownLabel(v);
+    });
+    return input;
+  };
+  const star = element("button", { className: "star", title: "Favorites can be used in every book" });
+  const drawStar = () => {
+    star.textContent = v.favorite ? "★" : "☆";
+    star.classList.toggle("on", v.favorite);
+    star.setAttribute("aria-pressed", v.favorite);
+    star.setAttribute("aria-label", `Favorite ${v.name}`);
+  };
+  drawStar();
+  star.onclick = attempt(async () => {
+    await api("PATCH", path, { favorite: !v.favorite });
+    v.favorite = !v.favorite;
+    drawStar();
+  });
+  const remove = element("button", { className: "quiet", textContent: "Delete" });
+  remove.onclick = attempt(async () => {
+    if (!(await ask(`Delete the voice “${v.name}”? The same prompt will not give exactly the same voice again.`, "Delete"))) return;
+    await api("DELETE", path);
+    await reload();
+  });
+  return element("li", {}, field("name", "Name of the voice", "Name"), field("note", `Short description of ${v.name}`, "Short description"),
+    star, listen, use, remove, element("small", { textContent: v.prompt, title: v.prompt }));
+}
+
+const showVoices = attempt(async () => {
+  const own = await api("GET", "/own-voices");
+  $("voice-list").hidden = !own.length;
+  $("no-voices").hidden = own.length > 0;
+  $("voice-list").replaceChildren(...own.map((v) => {
+    const hear = element("button", { textContent: "Listen" });
+    hear.onclick = attempt(() => (hear.textContent === "Stop" ? stopSample() : play(hear, null, () => api("GET", `/own-voices/${v.voice}/clip`))));
+    return voiceRow(v, hear, element("span", { className: "muted", textContent: v.title, title: `Made for ${v.title}` }), showVoices);
+  }));
+});
 
 function openOwnVoice(person) {
   describing = person.id;
@@ -494,16 +549,15 @@ function drawOwnVoice(person) {
   const make = element("button", { className: "primary", textContent: person.own.voices.length ? "Make another voice" : "Make voice", disabled: Boolean(working()) || !text.value.trim() });
   make.onclick = attempt(() => begin(`${castPath(person)}/voice`, { prompt: text.value }));
   const close = element("button", { className: "quiet", textContent: "Close", onclick: () => { describing = null; drawCast(); } });
-  const versions = [...person.own.voices].reverse().map((made) => {
-    const used = person.main && person.voice === made.voice;
+  const versions = book.own_voices.filter((v) => person.own.voices.includes(v.voice)).map((v) => {
+    const used = person.main && person.voice === v.voice;
     const use = element("button", { textContent: used ? "In use" : "Use this voice", disabled: used });
-    use.onclick = () => change("PATCH", castPath(person), { main: true, voice: made.voice });
-    return element("li", {}, element("span", { textContent: `Own voice ${made.number}` }),
-      element("small", { textContent: made.prompt, title: made.prompt }), listenButton(made.voice, person.id), use);
+    use.onclick = () => change("PATCH", castPath(person), { main: true, voice: v.voice });
+    return voiceRow(v, listenButton(v.voice, person.id), use, reloadBook);
   });
   return element("li", { className: "own" }, text,
     element("div", { className: "row" }, element("small", { textContent: "Describe age, sex, accent, pitch and way of speaking. The same prompt gives a new voice each time." }), close, write, make),
-    element("ul", {}, ...versions));
+    element("ul", { className: "own-voices" }, ...versions));
 }
 
 // Pronunciation
@@ -703,7 +757,7 @@ async function poll() {
       if (book.problem && job.state === "done") complain(new Error(book.problem));
       if (before.kind === "audiobook") loadPlayer();
       else if (before.kind === "cast") await openChapter(current);
-      else if (before.kind === "voice" && job.state === "done") $("people").querySelector(".own ul button")?.click();
+      else if (before.kind === "voice" && job.state === "done") $("people").querySelector(".own-voices button:not(.star)")?.click();  // Listen
     } else if (book) { drawJob(); if (queued) drawFacts(); }
     if (!$("books").hidden && (queued || before && job && (before.state !== job.state || before.id !== job.id))) showBooks();
   } catch { /* the next action explains that the app is not running */ }
@@ -737,6 +791,8 @@ function drawPlayer() {
 const showSettings = attempt(async () => {
   const settings = await api("GET", "/settings");
   const form = document.forms[0];
+  const own = await api("GET", "/own-voices");
+  for (const name of ["voice", "female", "male"]) fill(form.elements[name], voiceMenu(name, own.filter((v) => v.favorite || v.voice === settings[name])), settings[name]);
   const ollama = await api("GET", "/ollama");
   const missing = !ollama.models.includes(settings.ollama_model);
   fill(form.elements.ollama_model, [...ollama.models, ...(missing ? [settings.ollama_model] : [])].map((m) => [m, m]), settings.ollama_model);
@@ -767,21 +823,20 @@ async function route() {
   $("audio").pause();
   book = null;
   const [, page, id] = location.hash.split("/");
-  const name = page === "book" ? "book" : page === "settings" ? "settings" : "books";
+  const name = ["book", "voices", "settings"].includes(page) ? page : "books";
   for (const main of document.querySelectorAll("main")) main.hidden = main.id !== name;
-  for (const tab of document.querySelectorAll(".tabs a")) tab.classList.toggle("on", (tab.dataset.tab === "settings") === (name === "settings"));
+  for (const tab of document.querySelectorAll(".tabs a")) tab.classList.toggle("on", tab.dataset.tab === (name === "book" ? "books" : name));
   scrollTo(0, 0);
   part = "text";
   speakersShown = false;
   if (name === "book") await openBook(id);
   else if (name === "settings") await showSettings();
+  else if (name === "voices") await showVoices();
   else await showBooks();
 }
 
 async function start() {
   voices = await api("GET", "/voices");
-  fill($("voice"), voiceMenu());
-  for (const name of ["voice", "female", "male"]) fill(document.forms[0].elements[name], voiceMenu(name));
 
   $("add").onclick = () => $("file").click();
   $("file").onchange = () => { addBooks([...$("file").files]); $("file").value = ""; };

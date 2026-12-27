@@ -18,7 +18,7 @@ from .people import Ollama, OllamaError
 from .pronounce import pronounce
 from .speech import lines_by_speaker, quotes
 from .studio import Studio, audio_file, fingerprint
-from .voices import VoiceError, label, say
+from .voices import VoiceError, label, own_clip, say
 
 WORDS_PER_MINUTE = 165
 EXAMPLE = "This is how I sound when I read a line from your book."
@@ -41,7 +41,7 @@ def _full(library, book_id, book):
     lines = lines_by_speaker(book["chapters"])
     return {**_summary(library, book_id, book), "chapters": chapters, "female": book["female"], "male": book["male"],
             "cast": [{**person, "own": own_voices(person), "lines": lines[person["id"]]} for person in book["cast"]],
-            "pronunciation": book["words"],
+            "pronunciation": book["words"], "own_voices": library.voices_for(book_id, book),
             "mistakes": book.get("mistakes") or [],
             "unassigned": sum(c["speakers"].count(None) for c in book["chapters"] if c["include"])}
 
@@ -97,6 +97,26 @@ def create_app(library: Library, studio: Studio) -> Flask:
             *(group(f"Kokoro, {gender}, recommended (faster)", gender, best[:RECOMMENDED[gender]]) for gender, best in BEST.items()),
             *(group(f"Kokoro, {gender}, other", gender, best[RECOMMENDED[gender]:]) for gender, best in BEST.items())])
 
+    @app.get("/api/own-voices")
+    def own_voices_list():
+        return jsonify([{"voice": voice, **about} for voice, about in reversed(library.own_voices().items())])
+
+    @app.patch("/api/own-voices/<voice>")
+    def change_voice(voice):
+        library.change_voice(voice, request.get_json())
+        return "", 204
+
+    @app.delete("/api/own-voices/<voice>")
+    def remove_voice(voice):
+        library.remove_voice(voice)
+        return "", 204
+
+    @app.get("/api/own-voices/<voice>/clip")
+    def play_voice(voice):
+        if voice not in library.own_voices():
+            raise Invalid("That voice no longer exists.")
+        return send_file(own_clip(voice), mimetype="audio/wav")
+
     @app.get("/api/ollama")
     def ollama():
         try:
@@ -114,7 +134,11 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/books")
     def books():
-        return jsonify([_summary(library, i, library.get(i)) for i in library.ids()])
+        shown = [_summary(library, i, library.get(i)) for i in library.ids()]
+        for book in shown:
+            if book["making"]:
+                book["done"] = studio.estimate(book["id"])["done"]
+        return jsonify(shown)
 
     @app.post("/api/books")
     def add_book():
@@ -185,9 +209,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
                 raise Invalid("Write the word and how it should sound.")
             pieces = [(pronounce(example_with(book, word), [(word, sound)]), book["voice"], 0)]
         elif "voice" in wanted:  # try a voice, with a line of the character it is meant for
-            described = [made["voice"] for person in book["cast"] for made in own_voices(person)["voices"]]
-            voice = wanted["voice"] if wanted["voice"] in described else valid_voice(wanted["voice"])
-            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, voice, 0)]
+            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, valid_voice(wanted["voice"]), 0)]
         else:
             start, end = wanted.get("start"), wanted.get("end")
             if not isinstance(start, int) or not isinstance(end, int) or start < 0:

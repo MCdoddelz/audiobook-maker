@@ -18,6 +18,7 @@ from . import build
 from .book import Book
 from .cast import new_person, own_voices, voice_of
 from .describe import describe, fitting
+from .files import load_json, save, save_json
 from .estimate import Clock, estimate
 from .check import Listener, read_wav
 from .library import Invalid, Library, chapter_plan, piece_places, to_chapter
@@ -324,12 +325,12 @@ class Studio:
             for (text, voice, _), (spelled, _, _) in zip(pieces, written[number]):
                 places.setdefault(build.piece_path(work, text, voice, speed), (text, voice, chapters[number].title, spelled))
         known_file = work / build.CHECKED
-        known = json.loads(known_file.read_text(encoding="utf-8")) if known_file.exists() else {}
+        known = load_json(known_file, {})
         known = {path.name: known[path.name] for path in places if path.name in known
                  and known[path.name]["read"] == path.stat().st_mtime_ns}
 
-        def save():
-            known_file.write_text(json.dumps(known), encoding="utf-8")
+        def remember():
+            save_json(known_file, known)
 
         def listen(paths):
             with self._voice_lock:  # make room on the graphics card
@@ -346,7 +347,7 @@ class Studio:
                 for path, (wrong, heard) in zip(group, found):
                     known[path.name] = {"read": path.stat().st_mtime_ns, "wrong": wrong, "heard": heard}
                     done += len(places[path][0])
-                save()
+                remember()
                 progress(done, total)
             narrator.measured[clock.check] = [done, time.monotonic() - began]
             del listener
@@ -375,9 +376,9 @@ class Studio:
                 listen(again)
                 for path, (sound, found) in before.items():  # keep the better reading
                     if found["wrong"] <= known[path.name]["wrong"]:
-                        path.write_bytes(sound)
+                        save(path, sound)
                         known[path.name] = {**found, "read": path.stat().st_mtime_ns}
-                save()
+                remember()
                 changed, again = True, bad(again)
         except (_Stopped, Invalid):
             raise
@@ -436,11 +437,11 @@ class Studio:
         self._library.set_mistakes(book_id, [m for m in book.get("mistakes") or [] if m["file"] != file])
         known_file = self._library.speech_folder(book_id) / build.CHECKED
         if known_file.exists():
-            known = json.loads(known_file.read_text(encoding="utf-8"))
+            known = load_json(known_file)
             path = known_file.with_name(file)
             if file in known and path.exists():
                 known[file] = {**known[file], "wrong": 0, "read": path.stat().st_mtime_ns}
-                known_file.write_text(json.dumps(known), encoding="utf-8")
+                save_json(known_file, known)
 
     # Characters
 
@@ -581,7 +582,7 @@ class Studio:
         if kind == "describe":
             return
 
-        new = [n for n in people if kind == "voice" or not own_voices(person(n))["voices"]]
+        new = [n for n in people if kind == "voice" or not library.made_for(person(n))]
         progress = self._progress("designing")
         for at in range(0, len(new), VOICES_AT_ONCE):
             progress(at, len(new))
@@ -590,11 +591,11 @@ class Studio:
             with self._voice_lock:
                 clips = self._get_narrator().design(prompts, max(p["own"].get("made", 0) for p in group))
             for one, prompt, clip in zip(group, prompts, clips):
-                library.new_voice(book_id, one["id"], prompt, lambda path: build.write_wav(path, clip))
+                library.new_voice(book_id, one["id"], prompt, build.wav(clip))
         if kind == "voices":
             for number in people:
                 one = person(number)
-                made = [m["voice"] for m in one["own"]["voices"]]
+                made = library.made_for(one)
                 if one["voice"] not in made:
                     library.change_person(book_id, number, {"voice": made[-1]})
 

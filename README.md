@@ -24,6 +24,7 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - Under the title, the app estimates how long the audiobook takes to make: as it is, with all Qwen voices, and with all Kokoro voices. The first estimates are rough; the app then learns the speed of your computer.
 - **Pause** keeps what was read and frees the graphics card, usually within 15 seconds. **Resume** continues, also after you closed the app or restarted the computer. **Stop** throws the unfinished audiobook away.
+- Everything that was read is saved right away. If the app or the computer stops in the middle of a book, start the app again and press **Continue**; at most about the last minute is read again.
 - **Add to queue** lines up books, which are then made one after another, for example overnight. Pausing a book also pauses the queue.
 - The **Pronunciation** tab says how names and unusual words should sound, in one book or in all of them.
 - **Read again**, in the Text tab, reads the sentences at the cursor in a new way (Qwen voices only). Make the audiobook again to use it.
@@ -67,8 +68,12 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 Choose **Describe a voice…** in a character's voice menu to make a new voice for them.
 
 1. Write a prompt, such as "An old woman with a creaky voice". Or press **Add prompt**: Ollama writes one from what the book says about the character, and you can change it.
-2. **Make voice** lets Qwen make a voice from the prompt, and then plays a line of that character. Every try is a little different, and the last six are kept.
+2. **Make voice** lets Qwen make a voice from the prompt, and then plays a line of that character. Every try is a little different, and all are kept until you delete them.
 3. **Use this voice** gives it to the character. Nothing changes before that.
+
+Each voice is named after its character, with a short description. You can change both, and use the voice for anyone in the book.
+Press ☆ to make it a favorite: then every book can use it, and it stays when you remove the book it was made for.
+The **Voices** page lists all your own voices.
 
 **Change all voices → Main characters to their own voices** does this for all main characters at once.
 This needs the graphics card, and another 4.5 GB downloaded the first time.

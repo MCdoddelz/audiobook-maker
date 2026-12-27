@@ -39,7 +39,7 @@ QWEN_VOICES = {  # each imitates a clip in qwen_voices
     "qwen_leo": "American, young", "qwen_edmund": "British, refined", "qwen_victor": "deep, menacing",
     "qwen_walter": "American, elderly", "qwen_sam": "boy",
 }
-OWN = "own_"  # a voice made from a description: own_<book>_<number>, with its clip in the folder of the book
+OWN = "own_"  # a voice made from a description: the rest is a random number
 ACCENTS = {"a": "American", "b": "British"}
 
 
@@ -234,8 +234,7 @@ def data_folder() -> Path:
 
 
 def own_clip(voice) -> Path:
-    book, number = voice.removeprefix(OWN).split("_")
-    return data_folder() / "books" / book / "voices" / f"{number}.wav"
+    return data_folder() / "own_voices" / f"{voice}.wav"
 
 
 def download(name, url, digest, folder="") -> Path:

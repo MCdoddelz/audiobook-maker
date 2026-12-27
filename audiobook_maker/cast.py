@@ -34,7 +34,7 @@ def new_person(cast, name, gender, aliases=(), main=False, voice=None, storytell
 
 
 def own_voices(person) -> dict:
-    """The description of a voice for this person, and the voices made from it, oldest first."""
+    """The prompt for a voice of this person, and the voices made for them, oldest first."""
     return person.get("own") or {"prompt": "", "voices": []}
 
 
@@ -95,7 +95,7 @@ def change_all(book, wanted):
     used = {place[key] for place, key in places}
     for place, key in places:
         if kind(place[key]) != wanted:
-            gender = next((g for g in BEST if any(place[key] in v[g] for v in VOICES.values())), place.get("gender"))
+            gender = next((g for g in BEST if any(place[key] in v[g] for v in VOICES.values())), place.get("gender", key))
             gender = gender if gender in BEST else "female"  # a described voice of someone whose gender is unknown
             place[key] = _free(wanted, gender, used)
             used.add(place[key])

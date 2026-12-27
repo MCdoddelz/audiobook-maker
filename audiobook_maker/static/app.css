@@ -144,7 +144,15 @@ progress::-moz-progress-bar { background: var(--accent); }
 #people .own textarea { display: block; width: 100%; resize: vertical; padding: 10px 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); font: 15px/1.6 var(--font-title); }
 #cast .own .row { padding: 10px 0; border: 0; }
 #people .own .row small { white-space: normal; }
-#people .own li { grid-template-columns: 110px 1fr 84px 130px; padding: 7px 0; }
+#people .own-voices li, .own-voices li { display: grid; grid-template-columns: 190px 1fr 44px 84px 130px 84px; align-items: center; gap: 4px 12px; padding: 9px 14px; border-bottom: 1px solid var(--row-line); }
+#people .own-voices li { padding: 9px 0; }
+.own-voices li:last-child { border-bottom: 0; }
+.own-voices li > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-voices small { grid-column: 1 / -1; font-size: 12px; }
+#people .own-voices input:not([type]) { margin: 0; padding: 7px 14px; min-height: 36px; font: inherit; background: var(--panel-2); border-color: var(--border); }
+#people .own-voices input:not([type]):focus { border-color: var(--accent); }
+.star { padding: 0; color: var(--muted); font-size: 18px; line-height: 1; } .star.on { color: var(--accent-strong); }
+.note { margin: 8px 0 20px; }
 #people .minor input:not([type]) { color: var(--muted); }
 #people .standard .serif { font-size: 16px; color: var(--accent-strong); }
 #people select { width: 100%; }
@@ -181,6 +189,7 @@ dialog .row { margin-top: 20px; }
   #people li { grid-template-columns: 1fr 1fr; } #people li > div { grid-column: 1 / -1; } #people li > span:empty { display: none; }
   #cast .row { flex-wrap: wrap; } #cast .row > :first-child { flex-basis: 100%; }
   .editor .row { flex-wrap: wrap; } .editor .row > :first-child { flex-basis: 100%; }
+  #people .own-voices li, .own-voices li { grid-template-columns: 1fr 1fr; }
   #word-list li, #mistake-list li { grid-template-columns: 1fr 1fr; } #mistake-list li > div { grid-column: 1 / -1; }
   .settings label { flex-wrap: wrap; } .settings input[name=output_folder], .settings select { width: 100%; }
 }

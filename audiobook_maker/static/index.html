@@ -11,7 +11,7 @@
 <body>
 <header class="top">
   <h1><a href="#/">Audiobook Maker</a></h1>
-  <nav class="tabs"><a href="#/" data-tab="books">Books</a><a href="#/settings" data-tab="settings">Settings</a></nav>
+  <nav class="tabs"><a href="#/" data-tab="books">Books</a><a href="#/voices" data-tab="voices">Voices</a><a href="#/settings" data-tab="settings">Settings</a></nav>
 </header>
 
 <main id="books" hidden>
@@ -111,6 +111,13 @@
     </div>
   </section>
   <p class="foot"><button id="remove" class="quiet">Remove book from library</button></p>
+</main>
+
+<main id="voices" hidden>
+  <h2>Your own voices</h2>
+  <p class="muted note">Make voices in the Characters tab of a book. A favorite can be used in every book, and stays when you remove the book it was made for.</p>
+  <ul id="voice-list" class="panel own-voices"></ul>
+  <div id="no-voices" class="empty" hidden><p class="serif">No voices of your own yet</p><p class="muted">Open a book, go to Characters, and choose “Describe a voice…” in the menu of a character.</p></div>
 </main>
 
 <main id="settings" hidden>

@@ -63,6 +63,23 @@ Age matters most: a child gets a child's voice, an old person an old voice, and 
 """
 
 
+# What the short description of a voice is made of: where from, how old, and how it sounds.
+ORIGIN = r"British|English|Scottish|Irish|Welsh|American|Southern|Texan|New York|Cockney|Australian|Canadian|Indian|French|German|Italian|Spanish|Russian|Scandinavian|Danish|Swedish|Norwegian|African|Caribbean|Jamaican|Asian|Chinese|Japanese"
+AGE = r"boy|girl|child|teenage\w*|young|middle-aged|elderly|old"
+MANNER = (r"high-pitched|high|low|deep|light|soft|rough|raspy|creaky|hoarse|gravelly|husky|smoky|harsh|gruff|shrill|squeaky|booming|loud|"
+          r"smooth|breathy|nasal|crisp|clear|bright|warm|gentle|kind|friendly|cheerful|lively|energetic|playful|calm|slow|brisk|fast|tired|"
+          r"weary|gloomy|sad|nervous|timid|shy|stern|commanding|cold|dry|sarcastic|bored|sly|oily|menacing|refined|whispering|melodic")
+
+
+def short(prompt) -> str:
+    """Two or three words from the prompt, for the menus."""
+    def words(pattern, count):
+        return list(dict.fromkeys(match[0] for match in re.finditer(rf"(?<![\w-])({pattern})(?![\w-])", prompt, re.I)))[:count]
+    found = [*words(ORIGIN, 1), *(words("boy|girl|child", 1) or words(AGE, 1))]
+    found += [word.lower() for word in words(MANNER, 3 - len(found))]
+    return ", ".join(found) or " ".join(prompt.split()[:4]).strip(" .,")
+
+
 def _spread(items, count):
     """At most this many items, from all over the book."""
     return items if len(items) <= count else [items[n * len(items) // count] for n in range(count)]

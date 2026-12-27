@@ -3,8 +3,9 @@ import pytest
 
 from audiobook_maker import qwen, voices
 from audiobook_maker.cast import change_all, give_voices
-from audiobook_maker.describe import PASSAGE, PASSAGES, SOUNDS, lines, passages
-from audiobook_maker.library import OWN_VOICES, Library
+from audiobook_maker.describe import PASSAGE, PASSAGES, SOUNDS, lines, passages, short
+from audiobook_maker.files import save_json
+from audiobook_maker.library import Library
 from audiobook_maker.studio import Studio
 from audiobook_maker.web import create_app
 from test_qwen import engine, speech
@@ -84,14 +85,15 @@ def test_describe_edit_make_and_use_a_voice(web, book):
     assert run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})["state"] == "done"
     assert Designer.asked == [(["A sly witch."], 0), (["A sly witch."], 1)]
     before = person(web, book)
-    first, second = (made["voice"] for made in before["own"]["voices"])
+    first, second = before["own"]["voices"]
     assert before["voice"] not in (first, second)  # nothing changes until it is chosen
     assert voices.own_clip(first).exists() and voices.kind(first) == "qwen"
 
     assert web.post(f"{book}/sample", json={"voice": first, "who": 1}).data[:4] == b"RIFF"
     assert Narrator.spoken[-1].startswith("“Come closer")
     assert web.patch(f"{book}/cast/1", json={"voice": first, "main": True}).json["cast"][0]["voice"] == first
-    assert web.patch(f"{book}/cast/2", json={"voice": first}).status_code == 400
+    assert web.patch(f"{book}/cast/2", json={"voice": first}).json["cast"][1]["voice"] == first  # anyone can have it
+    web.patch(f"{book}/cast/2", json={"voice": "am_puck"})
     assert web.post(f"{book}/sample", json={"voice": "own_x_y"}).status_code == 400
 
     assert run(web, f"{book}/make")["state"] == "done"
@@ -101,15 +103,58 @@ def test_describe_edit_make_and_use_a_voice(web, book):
     assert web.get(book).json["changed"]
 
 
-def test_only_the_newest_voices_and_the_used_one_are_kept(web, book):
-    for number in range(OWN_VOICES + 2):
-        run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})
-        if number == 0:
-            web.patch(f"{book}/cast/1", json={"voice": person(web, book)["own"]["voices"][0]["voice"]})
-    made = person(web, book)["own"]["voices"]
-    assert [m["number"] for m in made] == [1, *range(3, OWN_VOICES + 3)]
-    folder = voices.own_clip(made[0]["voice"]).parent
-    assert {path.name for path in folder.iterdir()} == {voices.own_clip(m["voice"]).name for m in made}
+def test_voices_have_names_and_favorites_stay(web, book):
+    for prompt in ("An old Irish woman with a deep, slow voice.", "A sly witch."):
+        run(web, f"{book}/cast/1/voice", {"prompt": prompt})
+    run(web, f"{book}/cast/2/voice", {"prompt": "A ten-year-old boy, shy."})
+    tom, second, first = web.get(book).json["own_voices"]
+    assert [(v["name"], v["note"]) for v in (first, second, tom)] == [
+        ("Old Marta", "Irish, old, deep"), ("Old Marta 2", "sly"), ("Tom", "boy, shy")]
+
+    path = f"/api/own-voices/{first['voice']}"
+    assert web.get(f"{path}/clip").data[:4] == b"RIFF"
+    assert web.patch(path, json={"name": "Granny", "note": "", "favorite": True}).status_code == 204
+    assert web.patch(path, json={"name": " "}).status_code == 400 and web.patch(path, json={"book": "x"}).status_code == 400
+
+    other = add(web)
+    assert [v["name"] for v in web.get(other).json["own_voices"]] == ["Granny"]
+    web.patch(other, json={"voice": first["voice"], "female": second["voice"]})
+    assert "uses this voice" in web.delete(path).json["error"]
+    web.patch("/api/settings", json={"voice": first["voice"]})
+
+    web.delete(book)  # keeps the favorite, and the voice that another book uses
+    assert {v["voice"] for v in web.get("/api/own-voices").json} == {first["voice"], second["voice"]}
+    assert not voices.own_clip(tom["voice"]).exists() and voices.own_clip(first["voice"]).exists()
+
+    web.delete(other)
+    assert "New books" in web.delete(path).json["error"]
+    web.patch("/api/settings", json={"voice": "af_heart"})
+    assert web.delete(path).status_code == 204 and not voices.own_clip(first["voice"]).exists()
+
+
+def test_voices_from_version_0_9_are_moved(web, book):
+    library, book_id = web.library, book.rsplit("/", 1)[1]
+    folder = library.folder(book_id)
+    (folder / "voices").mkdir()
+    (folder / "voices/abc.wav").write_bytes(b"clip")
+    saved = library.get(book_id)
+    old = f"own_{book_id}_abc"
+    saved["cast"][0].update(voice=old, own={"prompt": "Deep.", "made": 1, "voices": [{"voice": old, "prompt": "Deep.", "number": 1}]})
+    save_json(folder / "book.json", saved)
+    for _ in range(2):  # the second start finds nothing to do
+        moved = Library()
+        assert moved.own_voices()[old]["name"] == "Old Marta" and voices.own_clip(old).read_bytes() == b"clip"
+        assert moved.made_for(moved.get(book_id)["cast"][0]) == [old]
+    assert not (folder / "voices").exists()
+
+
+@pytest.mark.parametrize("prompt,note", [
+    ("An old male donkey with a deep, slow, and gloomy voice.", "old, deep, slow"),
+    ("A bored New York detective in the 1940s, dry and sarcastic.", "New York, bored, dry"),
+    ("Like honey on toast in the morning.", "Like honey on toast"),
+])
+def test_short_descriptions(prompt, note):
+    assert short(prompt) == note
 
 
 def test_all_main_characters_at_once(web, book):
@@ -120,7 +165,7 @@ def test_all_main_characters_at_once(web, book):
     assert Designer.asked[1:] == [(["An old woman with a creaky voice."], 0)]
     for number in (1, 2):
         one = person(web, book, number)
-        assert one["voice"] == one["own"]["voices"][-1]["voice"]
+        assert one["voice"] == one["own"]["voices"][-1]
     estimate = web.get(f"{book}/estimate").json
     assert estimate["qwen_used"]
     changed = web.post(f"{book}/voices", json={"kind": "kokoro"}).json["cast"]
@@ -179,7 +224,7 @@ def test_main_characters_get_the_qwen_voice_that_fits(web, book, monkeypatch):
     assert [person(web, book, n)["voice"] for n in (1, 2)] == ["qwen_edith", "qwen_walter"]  # only voices of their gender
     assert "- rose:" in Ollama.seen[0] and "- walter:" not in Ollama.seen[0]
 
-    own = person(web, book)["own"]["voices"][0]["voice"]
+    own = person(web, book)["own"]["voices"][0]
     web.patch(f"{book}/cast/1", json={"voice": own})
     run(web, f"{book}/cast/fit")
     assert person(web, book)["voice"] == own
