@@ -38,12 +38,13 @@ def clean(text) -> str:
     return re.sub(r"\s+", " ", re.sub("[\u00ad\u200b]", "", text)).strip()
 
 
-def read_book(path: Path, name: str = "") -> Book:
+def read_book(path: Path, name: str = "", progress=lambda done, total: None) -> Book:
+    """progress(page, pages) is called while a scanned book is read."""
     with open(path, "rb") as file:
         start = file.read(1024)
     if b"%PDF-" in start:
         from .pdf import read_pdf
-        return read_pdf(path, name)
+        return read_pdf(path, name, progress)
     if start.startswith(b"PK"):
         from .epub import read_epub
         return read_epub(path)

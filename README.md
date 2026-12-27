@@ -24,6 +24,10 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - Under the title, the app estimates how long the audiobook takes to make: as it is, with all Qwen voices, and with all Kokoro voices. The first estimates are rough; the app then learns the speed of your computer.
 - **Pause** keeps what was read and frees the graphics card, usually within 15 seconds. **Resume** continues, also after you closed the app or restarted the computer. **Stop** throws the unfinished audiobook away.
+- **Add to queue** lines up books, which are then made one after another, for example overnight. Pausing a book also pauses the queue.
+- The **Pronunciation** tab says how names and unusual words should sound, in one book or in all of them.
+- **Read again**, in the Text tab, reads the sentences at the cursor in a new way (Qwen voices only). Make the audiobook again to use it.
+- **Check for mistakes**, in Settings, listens to the finished speech with [Whisper](https://huggingface.co/openai/whisper-large-v3-turbo). It reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong in a Mistakes tab. Short repeated words can escape it. It needs the graphics card version of the app and 1.6 GB the first time.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
@@ -66,7 +70,9 @@ graphics card version of the app.
 A PDF stores where words sit on the page, not what they mean, so the app works out the rest: it removes page numbers,
 running headers and footnotes, joins lines into paragraphs, and looks for the chapters. If it finds no chapters, it makes
 parts of 20 pages. Look through the text before you make the audiobook, and use the EPUB if you have both.
-Scanned PDFs and PDFs locked with a password cannot be read.
+
+Scanned PDFs, which are pictures of pages, are read with [Tesseract](https://github.com/tesseract-ocr/tesseract), about 2 seconds a page on each processor core.
+Clear scans give almost perfect text; look for wrong letters in poor ones. PDFs locked with a password cannot be read.
 
 ## Update
 

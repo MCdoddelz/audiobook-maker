@@ -13,8 +13,9 @@ from werkzeug.serving import make_server
 
 from .book import BookError
 from .cast import BEST, QWEN, RECOMMENDED
-from .library import Invalid, Library, chapter_plan, example_line, valid_voice, words
+from .library import Invalid, Library, chapter_plan, example_line, example_with, valid_voice, words
 from .people import Ollama, OllamaError
+from .pronounce import pronounce
 from .speech import lines_by_speaker, quotes
 from .studio import Studio, audio_file, fingerprint
 from .voices import VoiceError, label, say
@@ -31,7 +32,7 @@ def _summary(library, book_id, book):
             "minutes": round(included / WORDS_PER_MINUTE / book["speed"]),
             "cover": (library.folder(book_id) / "cover").exists(),
             "audio": str(audio) if audio else None,
-            "making": bool(book.get("making")),
+            "making": bool(book.get("making")), "problem": book.get("problem"),
             "changed": bool(audio) and book["made_from"] != fingerprint(book)}
 
 
@@ -40,6 +41,8 @@ def _full(library, book_id, book):
     lines = lines_by_speaker(book["chapters"])
     return {**_summary(library, book_id, book), "chapters": chapters, "female": book["female"], "male": book["male"],
             "cast": [{**person, "lines": lines[person["id"]]} for person in book["cast"]],
+            "pronunciation": book["words"],
+            "mistakes": book.get("mistakes") or [],
             "unassigned": sum(c["speakers"].count(None) for c in book["chapters"] if c["include"])}
 
 
@@ -54,6 +57,7 @@ def _chapter(chapter):
 
 def create_app(library: Library, studio: Studio) -> Flask:
     app = Flask(__name__, static_folder="static", static_url_path="/static")
+    adding: dict = {}  # the scanned book that is being read
     app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
 
     @app.before_request
@@ -82,7 +86,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/state")
     def state():
-        return jsonify(job=studio.job, engine=studio.engine())
+        return jsonify(job=studio.job, engine=studio.engine(), queue=library.queue(), adding=adding)
 
     @app.get("/api/voices")
     def voices():
@@ -121,9 +125,13 @@ def create_app(library: Library, studio: Studio) -> Flask:
             path = Path(folder) / "upload"
             upload.save(path)
             try:
-                book_id = library.add(path, Path(upload.filename or "").stem)
+                adding.update(name=upload.filename, done=0, total=0)
+                book_id = library.add(path, Path(upload.filename or "").stem,
+                                      lambda done, total: adding.update(done=done, total=total))
             except BookError as error:
                 raise BookError(str(error).replace(str(path), upload.filename or "The file")) from None
+            finally:
+                adding.clear()
         return jsonify(id=book_id)
 
     @app.get("/api/books/<book_id>")
@@ -170,15 +178,51 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.post("/api/books/<book_id>/sample")
     def sample(book_id):
         book = library.get(book_id)
-        wanted = request.get_json()
-        if "voice" in wanted:  # try a voice, with a line of the character it is meant for
+        wanted, work = request.get_json(), None
+        if "word" in wanted:  # try a pronunciation, in a sentence from the book
+            word, sound = (" ".join(str(wanted.get(key) or "").split()) for key in ("word", "sound"))
+            if not word or not sound:
+                raise Invalid("Write the word and how it should sound.")
+            pieces = [(pronounce(example_with(book, word), [(word, sound)]), book["voice"], 0)]
+        elif "voice" in wanted:  # try a voice, with a line of the character it is meant for
             pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, valid_voice(wanted["voice"]), 0)]
         else:
             start, end = wanted.get("start"), wanted.get("end")
             if not isinstance(start, int) or not isinstance(end, int) or start < 0:
                 raise Invalid("There is no text to read here.")
-            pieces = chapter_plan(book, library.chapter(book["chapters"], wanted.get("chapter", -1)), start, end)
-        return Response(studio.sample(pieces, book["speed"]), mimetype="audio/wav")
+            chapter = library.chapter(book["chapters"], wanted.get("chapter", -1))
+            if end >= len(chapter["text"]):  # from here on, as in the audiobook
+                pieces = studio.pieces_from(book_id, wanted["chapter"], start)
+                work = library.speech_folder(book_id)
+            else:
+                pieces = chapter_plan(book, chapter, start, end)
+        return Response(studio.sample(pieces, book["speed"], work), mimetype="audio/wav")
+
+    @app.post("/api/books/<book_id>/again")
+    def read_again(book_id):
+        """Read one sentence in a new way: a listed mistake, or the sentence at a place in the text."""
+        wanted = request.get_json()
+        file = wanted.get("file") or studio.piece_at(book_id, wanted.get("chapter", -1), wanted.get("start") or 0)
+        return send_file(studio.read_again(book_id, file), mimetype="audio/wav")
+
+    @app.get("/api/books/<book_id>/mistakes/<file>")
+    def play_mistake(book_id, file):
+        return send_file(studio.play(book_id, file), mimetype="audio/wav", max_age=0)
+
+    @app.delete("/api/books/<book_id>/mistakes/<file>")
+    def accept_mistake(book_id, file):
+        studio.accept(book_id, file)
+        return jsonify(_full(library, book_id, library.get(book_id)))
+
+    @app.post("/api/queue/start")
+    def start_queue():
+        studio.start_queue()
+        return "", 204
+
+    @app.delete("/api/queue/<book_id>")
+    def leave_queue(book_id):
+        studio.leave_queue(book_id)
+        return "", 204
 
     @app.post("/api/books/<book_id>/voices")
     def change_voices(book_id):
@@ -212,6 +256,10 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def make(book_id):
         studio.start(book_id)
         return "", 204
+
+    @app.put("/api/books/<book_id>/pronunciation")
+    def set_words(book_id):
+        return jsonify(_full(library, book_id, library.set_words(book_id, request.get_json())))
 
     @app.get("/api/books/<book_id>/estimate")
     def estimate(book_id):

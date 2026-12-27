@@ -85,7 +85,7 @@ class Qwen:
     def __init__(self):
         self.batches = []
 
-    def speak_many(self, pieces, speed):
+    def speak_many(self, pieces, speed, take=0):
         assert all(voices.kind(voice) == "qwen" for _, voice in pieces)
         self.batches.append(len(pieces))
         return [np.full(200, 0.5, dtype=np.float32) for _ in pieces]

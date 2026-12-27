@@ -9,7 +9,8 @@ let job = null;
 let sample = null;    // the sample that is playing
 let voices = [];      // groups of voices: Qwen and Kokoro, female and male
 let chapter = null;   // the open chapter as the speakers view shows it
-let part = "text";    // the open part of the book page: text or cast
+let part = "text";    // the open part of the book page: text, cast, words or mistakes
+let queue = [];       // the books that wait to be made
 let speakersShown = false;
 let listenFrom = 0;   // where Listen starts in the speakers view
 
@@ -82,7 +83,7 @@ function clock(seconds) {
   return (s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ":" + pad(s % 60);
 }
 
-const working = (id) => job && ["starting", "reading", "writing", "people", "loading", "speakers"].includes(job.state) && (!id || job.book === id);
+const working = (id) => job && ["starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers"].includes(job.state) && (!id || job.book === id);
 
 function fill(select, options, value) {
   const one = ([key, label]) => element("option", { value: key, textContent: label });
@@ -102,7 +103,9 @@ const speeds = (value) => [...new Set([...SPEEDS, value])].sort((a, b) => a - b)
 function status(b) {
   const making = job && job.book === b.id && job.kind === "audiobook";
   if (making && working()) return ["gold", "Being made"];
-  if (making && job.state === "failed") return ["bad", "Failed"];
+  const place = queue.indexOf(b.id);
+  if (place >= 0) return ["gold", place ? `Waiting, number ${place + 1}` : "Waiting, next"];
+  if (b.problem && !b.audio) return ["bad", "Failed"];
   if (b.making) return ["warn", "Paused"];
   if (b.audio) return b.changed ? ["warn", "Edited since"] : ["good", "Ready"];
   return ["none", "Not made yet"];
@@ -118,20 +121,40 @@ async function removeBook(b) {
 }
 
 const showBooks = attempt(async () => {
-  const books = await api("GET", "/books");
+  const [books, state] = [await api("GET", "/books"), await api("GET", "/state")];
+  queue = state.queue;
+  job = state.job;
+  drawQueue(books);
   $("empty").hidden = books.length > 0;
   $("list").hidden = !books.length;
   $("list").replaceChildren(...books.map((b) => {
     const [colour, label] = status(b);
     const remove = element("button", { className: "quiet", textContent: "Remove", onclick: attempt(async () => { if (await removeBook(b)) await showBooks(); }) });
     remove.setAttribute("aria-label", `Remove ${b.title}`);
+    const waits = queue.includes(b.id);
+    const line = element("button", { className: "line", textContent: waits ? "Leave queue" : "Add to queue" });
+    line.style.visibility = working(b.id) ? "hidden" : "";
+    line.title = waits ? "" : "Makes this audiobook when the ones before it are ready";
+    line.onclick = attempt(async () => {
+      await (waits ? api("DELETE", `/queue/${b.id}`) : api("POST", `/books/${b.id}/make`));
+      await showBooks();
+    });
     return element("li", {}, element("a", { href: `#/book/${b.id}` },
       b.cover ? element("img", { src: `/api/books/${b.id}/cover`, alt: "" }) : element("span", { className: "blank" }),
       element("div", {}, element("div", { className: "name", textContent: b.title }), element("div", { className: "muted", textContent: b.author })),
       element("span", { className: "muted", textContent: duration(b.minutes) }),
-      element("span", { className: `status ${colour}`, textContent: label })), remove);
+      element("span", { className: `status ${colour}`, textContent: label })), line, remove);
   }));
 });
+
+function drawQueue(books) {
+  const title = (id) => `“${(books.find((b) => b.id === id) || {}).title}”`;
+  const making = working() && job.kind === "audiobook";
+  $("queue").hidden = !queue.length;
+  $("queue-start").hidden = Boolean(working());
+  $("queue-text").textContent = `${queue.length} ${queue.length === 1 ? "book is" : "books are"} waiting. `
+    + (making ? `Now making ${title(job.book)}.` : working() ? "They start when the current task is ready." : `${title(queue[0])} is next.`);
+}
 
 const addBooks = attempt(async (files) => {
   let added;
@@ -214,6 +237,8 @@ function drawBook() {
   drawFacts();
   drawChapters();
   drawCast();
+  drawWords();
+  drawMistakes();
   drawPart();
   drawJob();
   loadEstimate();
@@ -248,9 +273,12 @@ function drawEstimate() {
 }
 
 function drawPart() {
+  if (part === "mistakes" && !book.mistakes.length) part = "text";
   for (const tab of document.querySelectorAll("[data-part]")) tab.classList.toggle("on", tab.dataset.part === part);
   $("work").hidden = part !== "text";
-  $("cast").hidden = part !== "cast";
+  for (const name of ["cast", "words", "mistakes"]) $(name).hidden = part !== name;
+  $("mistakes-tab").hidden = !book.mistakes.length;
+  $("mistakes-tab").textContent = `Mistakes (${book.mistakes.length})`;
   $("view").hidden = !book.cast.length;
   if (!book.cast.length) speakersShown = false;
   $("view").textContent = speakersShown ? "Edit text" : "Show speakers";
@@ -262,7 +290,6 @@ function drawFacts() {
   const [colour, label] = status(book);
   $("facts").replaceChildren(`${book.words.toLocaleString("en")} words, about ${duration(book.minutes)}  `,
     element("span", { className: `status ${colour}`, textContent: label }));
-  $("make").textContent = book.audio ? "Make again" : "Make audiobook";
 }
 
 function drawChapters() {
@@ -321,14 +348,14 @@ const listen = attempt(async () => {
   await play($("listen"), wanted);
 });
 
-async function play(button, wanted) {
+async function play(button, wanted, get = () => api("POST", `/books/${book.id}/sample`, wanted)) {
   stopSample();
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Preparing…";
   try {
     await flush();
-    const sound = await api("POST", `/books/${book.id}/sample`, wanted);
+    const sound = await get();
     sample = new Audio(URL.createObjectURL(sound));
     sample.reset = () => (button.textContent = label);
     sample.onended = stopSample;
@@ -426,6 +453,67 @@ function drawPerson(person) {
     listenButton(used, person.id), more);
 }
 
+// Pronunciation
+
+const saveWords = (words) => change("PUT", `/books/${book.id}/pronunciation`, words);
+
+function drawWords(extra = null) {
+  const words = [...book.pronunciation, ...(extra ? [extra] : [])];
+  if (!words.length) { $("word-list").replaceChildren(); return; }
+  $("word-list").replaceChildren(...words.map((entry, number) => {
+    const word = element("input", { value: entry.word, placeholder: "Word in the book", spellcheck: false });
+    const sound = element("input", { value: entry.sound, placeholder: "How it sounds", spellcheck: false });
+    word.setAttribute("aria-label", "Word in the book");
+    sound.setAttribute("aria-label", `How ${entry.word || "it"} sounds`);
+    const save = (changes) => {
+      const changed = { ...entry, word: word.value, sound: sound.value, ...changes };
+      if (word.value.trim() && sound.value.trim()) saveWords(words.map((w, n) => (n === number ? changed : w)));
+    };
+    word.onchange = sound.onchange = () => save({});
+    const where = select([["", "This book"], ["all", "All books"]], entry.everywhere ? "all" : "", "Where to use it", (value) => {
+      entry.everywhere = Boolean(value);
+      save({});
+    });
+    const button = element("button", { textContent: "Listen" });
+    button.onclick = attempt(() => (button.textContent === "Stop" ? stopSample() : play(button, { word: word.value, sound: sound.value })));
+    const remove = element("button", { className: "quiet", textContent: "Remove", onclick: () => saveWords(book.pronunciation.filter((w) => w !== entry)) });
+    return element("li", {}, word, sound, where, button, remove);
+  }));
+}
+
+function addWord() {
+  drawWords({ word: "", sound: "", everywhere: false });
+  $("word-list").lastChild.querySelector("input").focus();
+}
+
+// Mistakes
+
+function drawMistakes() {
+  $("mistake-list").replaceChildren(...book.mistakes.map((mistake) => {
+    const path = `/books/${book.id}/mistakes/${mistake.file}`;
+    const hear = element("button", { textContent: "Listen" });
+    hear.onclick = attempt(() => (hear.textContent === "Stop" ? stopSample() : play(hear, null, () => api("GET", path))));
+    const again = element("button", { textContent: "Read again", hidden: !mistake.voice.startsWith("qwen_") });
+    again.onclick = attempt(async () => {
+      await play(again, null, () => api("POST", `/books/${book.id}/again`, { file: mistake.file }));
+      again.textContent = "Read again";
+    });
+    const fine = element("button", { className: "quiet", textContent: "It is fine", onclick: () => change("DELETE", path) });
+    return element("li", {}, element("div", {}, mistake.text,
+      element("small", { className: "muted", textContent: `Heard: ${mistake.heard || "nothing"}` }),
+      element("small", { className: "muted", textContent: mistake.chapter })), hear, again, fine);
+  }));
+}
+
+const readAgain = attempt(async () => {
+  const count = (text) => [...text].length;
+  const start = speakersShown ? listenFrom : count($("text").value.slice(0, $("text").selectionStart));
+  await play($("again"), null, () => api("POST", `/books/${book.id}/again`, { chapter: current, start }));
+  $("again").textContent = "Read again";
+  book = await api("GET", `/books/${book.id}`);
+  drawFacts();
+});
+
 // Removing or joining characters also changes who says the lines of the open chapter.
 async function changeCast(method, path) {
   await change(method, path);
@@ -496,18 +584,22 @@ const addPerson = attempt(async () => {
 
 function drawJob() {
   const mine = working(book.id);
-  const paused = book.making && !mine;
+  const paused = book.making && !mine && !queue.includes(book.id);
   $("job").hidden = !mine && !paused;
   $("pause").hidden = Boolean(mine) && job.kind !== "audiobook";
   $("pause").textContent = paused ? "Resume" : "Pause";
   $("pause").disabled = Boolean(paused && working());
   $("make").hidden = Boolean(paused);  // Resume takes its place
-  $("make").disabled = Boolean(working());
-  $("make").title = working() && !mine ? "The app is working on another book" : "";
+  const waits = queue.includes(book.id);
+  $("make").disabled = Boolean(mine);
+  if (waits) $("make").textContent = "Leave queue";
+  else if (working() && !mine) $("make").textContent = "Add to queue";
+  else $("make").textContent = book.audio ? "Make again" : "Make audiobook";
+  $("again").hidden = !(estimate?.id === book.id && estimate.qwen_used);
   $("find").disabled = Boolean(working());
   if (paused) {
     const known = estimate?.id === book.id ? estimate : null;
-    const failed = job && job.book === book.id && job.state === "failed" ? "Stopped by a problem" : "Paused";
+    const failed = book.problem ? `Stopped by a problem: ${book.problem} ` : "Paused";
     $("job-text").textContent = failed + (known ? `, ${Math.floor(known.done * 100)}% read, ${about(known.seconds)} left` : "");
     $("job-bar").value = known ? known.done : 0;
   }
@@ -516,9 +608,11 @@ function drawJob() {
   const left = job.seconds_left === null ? "" : job.seconds_left < 60 ? ", under a minute left" : `, about ${duration(Math.round(job.seconds_left / 60))} left`;
   const place = job.device ? ` on the ${job.device}` : "";
   $("job-text").textContent = {
+    checking: `Listening for mistakes${left}`,
+    repairing: `Reading ${job.total} ${job.total === 1 ? "sentence" : "sentences"} with a mistake again${left}`,
     starting: job.kind === "cast" ? "Starting Ollama…" : job.qwen ? "Starting the voices. The first time, Qwen downloads 4.5 GB…" : "Starting the voice…",
     people: `Reading the book to find the characters${place}${left}`,
-    loading: "Loading the model that finds the speakers. The first time, it downloads 1.6 GB…",
+    loading: `Loading the model that ${job.kind === "cast" ? "finds the speakers" : "listens for mistakes"}. The first time, it downloads 1.6 GB…`,
     speakers: `Finding out who says each line${place}${left}`,
     reading: `Reading ${job.chapter}${left}`,
     writing: `Writing the audiobook, chapter ${Math.min(job.done + 1, job.total)} of ${job.total}`,
@@ -540,18 +634,23 @@ async function poll() {
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
     if (!working()) ending = "";
-    const ended = before && job && before.state !== job.state && !working();
-    if (ended && job.state === "failed") complain(new Error(job.kind === "cast" ? job.error : `The audiobook could not be made: ${job.error}`));
-    if (ended && book && book.id === job.book) {
+    const queued = queue.join() !== state.queue.join();
+    queue = state.queue;
+    if (state.adding.total) $("add").textContent = `Reading page ${state.adding.done} of ${state.adding.total}…`;
+    // The next book of the queue may have started already.
+    const ended = before && job && (before.state !== job.state && !working() || before.id !== job.id);
+    if (ended && before.id === job.id && job.state === "failed") complain(new Error(job.kind === "cast" ? job.error : `The audiobook could not be made: ${job.error}`));
+    if (ended && book && (book.id === before.book || book.id === job.book)) {
       await flush();
       book = await api("GET", `/books/${book.id}`);
       drawBook();
-      if (job.kind === "audiobook") loadPlayer();
+      if (book.problem && job.state === "done") complain(new Error(book.problem));
+      if (before.kind === "audiobook") loadPlayer();
       else await openChapter(current);
-    } else if (book) drawJob();
-    if (!$("books").hidden && before && job && before.state !== job.state) showBooks();
+    } else if (book) { drawJob(); if (queued) drawFacts(); }
+    if (!$("books").hidden && (queued || before && job && (before.state !== job.state || before.id !== job.id))) showBooks();
   } catch { /* the next action explains that the app is not running */ }
-  setTimeout(poll, working() ? 700 : 3000);
+  setTimeout(poll, working() || $("add").disabled ? 700 : 3000);
 }
 
 // Player
@@ -655,10 +754,13 @@ async function start() {
   });
   const make = async () => {
     await flush();
-    await api("POST", `/books/${book.id}/make`);
-    job = (await api("GET", "/state")).job;
+    await (queue.includes(book.id) ? api("DELETE", `/queue/${book.id}`) : api("POST", `/books/${book.id}/make`));
+    ({ job, queue } = await api("GET", "/state"));
     drawBook();
   };
+  $("queue-start").onclick = attempt(async () => { await api("POST", "/queue/start"); await showBooks(); });
+  $("add-word").onclick = addWord;
+  $("again").onclick = readAgain;
   $("make").onclick = attempt(make);
   $("pause").onclick = attempt(async () => {
     if (!working(book.id)) { await make(); return; }

@@ -14,6 +14,7 @@ from .voices import SAMPLE_RATE, kind
 AAC_FRAME = 1024
 QWEN_AT_ONCE = 16
 QWEN_WINDOW = 8 * QWEN_AT_ONCE
+CHECKED = "checked.json"  # in the folder with the speech: what the mistake check heard
 PIECE_EFFORT = 20  # the fixed cost of a piece, in characters
 LOUDNESS = ["-af", "loudnorm=I=-18:TP=-2:LRA=11", "-ar", str(SAMPLE_RATE)]
 
@@ -37,7 +38,7 @@ def _frames(path: Path) -> bytes:
         return source.readframes(source.getnframes())
 
 
-def _piece_path(work: Path, text, voice, speed) -> Path:
+def piece_path(work: Path, text, voice, speed) -> Path:
     key = hashlib.sha256(f"{voice}|{speed}|{text}".encode()).hexdigest()[:24]
     return work / f"{key}.wav"
 
@@ -48,7 +49,7 @@ def missing(plans, speed, work: Path) -> list[tuple]:
     todo = {}
     for number, pieces in enumerate(plans, 1):
         for text, voice, _ in pieces:
-            path = _piece_path(work, text, voice, speed)
+            path = piece_path(work, text, voice, speed)
             if path.name not in finished:
                 todo.setdefault(path, (path, text, voice, number))
     return list(todo.values())
@@ -96,7 +97,7 @@ def generate(plans, narrator, speed, work: Path, progress, cost=effort) -> list[
             out.setsampwidth(2)
             out.setframerate(SAMPLE_RATE)
             for text, voice, pause in pieces:
-                out.writeframes(_frames(_piece_path(work, text, voice, speed)) + b"\0\0" * int(pause * SAMPLE_RATE))
+                out.writeframes(_frames(piece_path(work, text, voice, speed)) + b"\0\0" * int(pause * SAMPLE_RATE))
             # Close with a second of silence, up to a whole AAC frame so chapter marks stay exact.
             length = out.tell() + SAMPLE_RATE
             out.writeframes(b"\0\0" * (SAMPLE_RATE + -length % AAC_FRAME))
@@ -105,8 +106,8 @@ def generate(plans, narrator, speed, work: Path, progress, cost=effort) -> list[
 
 
 def tidy(plans, speed, work: Path):
-    """Delete everything except the pieces the finished audiobook uses."""
-    keep = {_piece_path(work, text, voice, speed).name for pieces in plans for text, voice, _ in pieces}
+    """Delete everything except the pieces the finished audiobook uses, and what is known about them."""
+    keep = {CHECKED} | {piece_path(work, text, voice, speed).name for pieces in plans for text, voice, _ in pieces}
     for path in work.iterdir():
         if path.name not in keep:
             path.unlink()

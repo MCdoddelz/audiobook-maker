@@ -11,11 +11,12 @@ from pathlib import Path
 from .book import Chapter, read_book
 from .cast import VOICES, change_all, free_voice, new_person, suggest, voice_of
 from .people import DEFAULT_MODEL
-from .pieces import plan
+from .pieces import plan, sentences
+from .pronounce import contains, plain_number, pronounce
 from .speech import NARRATOR, follow_edit, quotes
 from .voices import DEFAULT_VOICE, ENGLISH_VOICES, QWEN_VOICES, data_folder
 
-DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False,
+DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
 MEASURED_LIMIT = 20000  # units of effort
 
@@ -83,7 +84,7 @@ def _folder(value):
     return value.strip()
 
 
-SETTINGS = {"voice": valid_voice, "female": valid_voice, "male": valid_voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag,
+SETTINGS = {"voice": valid_voice, "female": valid_voice, "male": valid_voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag, "check": _flag,
             "keep_speech": _flag, "output_folder": _folder}
 BOOK_FIELDS = {"title": _line, "author": _line, "voice": valid_voice, "female": valid_voice, "male": valid_voice,
                "speed": _speed}
@@ -115,12 +116,39 @@ def to_chapter(saved: dict) -> Chapter:
     return Chapter(saved["title"], [line.strip() for line in saved["text"].split("\n") if line.strip()])
 
 
-def chapter_plan(book: dict, chapter: dict, start=0, end=None) -> list[tuple[str, str, float]]:
-    """The pieces of a chapter, or of a part of it, each with the voice that reads it."""
+def chapter_plan(book: dict, chapter: dict, start=0, end=None, as_written=False) -> list[tuple[str, str, float]]:
+    """The pieces of a chapter, or of a part of it, each with the voice that reads it.
+
+    The words are as they should sound, or as_written in the book.
+    """
     end = len(chapter["text"]) if end is None else end
     speech = [((max(a, start) - start, min(b, end) - start), voice_of(book, who))
               for (a, b), who in zip(quotes(chapter["text"]), chapter["speakers"]) if a < end and b > start]
-    return plan(chapter["text"][start:end], book["voice"], *(zip(*speech) if speech else ((), ())))
+    pieces = plan(chapter["text"][start:end], book["voice"], *(zip(*speech) if speech else ((), ())))
+    if as_written:
+        return pieces
+    return [(pronounce(plain_number(text), book["sounds"]), voice, pause) for text, voice, pause in pieces]
+
+
+def example_with(book: dict, word: str) -> str:
+    """A short sentence of the book that has this word."""
+    found = (s for chapter in book["chapters"] if contains(chapter["text"], word)
+             for paragraph in chapter["text"].split("\n") for s in sentences(paragraph) if contains(s, word))
+    return next((s for s in found if len(s) < 200), word)
+
+
+def piece_places(book: dict, chapter: dict) -> list[int]:
+    """Where each piece of chapter_plan starts in the text. Pieces only differ from the text in their spaces."""
+    text = chapter["text"]
+    letters = [n for n, letter in enumerate(text) if not letter.isspace()]
+    flat = "".join(text[n] for n in letters)
+    places, at = [], 0
+    for words, _, _ in chapter_plan(book, chapter, as_written=True):
+        words = "".join(words.split())
+        at = max(flat.find(words, at), at)
+        places.append(letters[min(at, len(letters) - 1)])
+        at += len(words)
+    return places
 
 
 def example_line(book: dict, who: int) -> str:
@@ -174,9 +202,9 @@ class Library:
 
     # Books
 
-    def add(self, path: Path, name: str = "") -> str:
+    def add(self, path: Path, name: str = "", progress=lambda done, total: None) -> str:
         """Add an EPUB or PDF. The name is used as the title if the file does not carry one."""
-        book = read_book(path, name)
+        book = read_book(path, name, progress)
         chapters = [{"title": c.title, "text": "\n\n".join(c.paragraphs), "include": not c.skipped_by_default}
                     for c in book.chapters]
         labelled = [{**c, "speakers": [None] * len(quotes(c["text"]))} for c in chapters]
@@ -207,7 +235,32 @@ class Library:
             book.update(cast=[], female=settings["female"], male=settings["male"])
             for chapter in book["chapters"]:
                 chapter["speakers"] = [None] * len(quotes(chapter["text"]))
+        book["words"] = self._words(book)
+        book["sounds"] = [(w["word"], w["sound"]) for w in book["words"]]
         return book
+
+    # Pronunciation: some words are for one book, the others for all books
+
+    def _words(self, book) -> list[dict]:
+        path = self.root / "pronunciation.json"
+        shared = _read_json(path) if path.exists() else []
+        own = book.get("own_words", [])
+        names = {word for word, _ in own}
+        return ([{"word": word, "sound": sound, "everywhere": False} for word, sound in own]
+                + [{"word": word, "sound": sound, "everywhere": True} for word, sound in shared if word not in names])
+
+    def set_words(self, book_id, words) -> dict:
+        """Replace the pronunciation list as this book shows it."""
+        if not isinstance(words, list) or not all(isinstance(w, dict) for w in words):
+            raise Invalid("Expected a list of words.")
+        found = {}
+        for entry in words:
+            found[_line(entry.get("word"))] = (_line(entry.get("sound")), _flag(entry.get("everywhere", False)))
+        with self._lock:
+            _write_json(self.root / "pronunciation.json", [(w, s) for w, (s, everywhere) in found.items() if everywhere])
+            self._change(book_id, lambda book: book.update(
+                own_words=[(w, s) for w, (s, everywhere) in found.items() if not everywhere]))
+            return self.get(book_id)
 
     def ids(self) -> list[str]:
         folders = [f for f in self._books.iterdir() if not f.name.startswith(".")]
@@ -217,7 +270,7 @@ class Library:
         with self._lock:
             book = self.get(book_id)
             change(book)
-            _write_json(self.folder(book_id) / "book.json", book)
+            _write_json(self.folder(book_id) / "book.json", {k: v for k, v in book.items() if k not in ("words", "sounds")})
             return book
 
     def change_book(self, book_id, changes) -> dict:
@@ -327,14 +380,36 @@ class Library:
     def finished(self, book_id, audio: Path, made_from: str):
         self._change(book_id, lambda book: book.update(audio=str(audio), made_from=made_from, making=None))
 
+    def problem(self, book_id, text: str | None):
+        """Remember why the audiobook could not be made."""
+        self._change(book_id, lambda book: book.update(problem=text))
+
+    def set_mistakes(self, book_id, mistakes: list[dict]):
+        self._change(book_id, lambda book: book.update(mistakes=mistakes))
+
+    def new_take(self, book_id) -> int:
+        """Count the sentences that were read again, so that each reading differs from the one before."""
+        return self._change(book_id, lambda book: book.update(takes=book.get("takes", 0) + 1))["takes"]
+
+    # Books waiting to be made
+
+    def queue(self) -> list[str]:
+        path = self.root / "queue.json"
+        known = self.ids()
+        return [book_id for book_id in (_read_json(path) if path.exists() else []) if book_id in known]
+
+    def set_queue(self, book_ids):
+        with self._lock:
+            _write_json(self.root / "queue.json", list(dict.fromkeys(book_ids)))
+
     def begin(self, book_id):
         """Mark the audiobook as being made. The mark stays when the job is paused or the app is closed."""
-        self._change(book_id, lambda book: book.update(making=book.get("making") or time.time()))
+        self._change(book_id, lambda book: book.update(making=book.get("making") or time.time(), problem=None))
 
     def give_up(self, book_id):
         """Forget an unfinished audiobook, and delete the speech that was read for it."""
         def change(book):
-            began, book["making"] = book.get("making"), None
+            began, book["making"], book["problem"] = book.get("making"), None, None
             folder = self.speech_folder(book_id)
             if began and folder.is_dir():
                 for path in folder.iterdir():

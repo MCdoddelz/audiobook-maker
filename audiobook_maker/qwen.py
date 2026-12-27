@@ -130,10 +130,10 @@ class QwenEngine:
         self._at_once = len(pieces) // 2
         return self._read(pieces, seed)
 
-    def speak_many(self, pieces, speed) -> list[np.ndarray]:
-        """Read (text, voice) pieces. One that comes out much too long or too short is read again."""
+    def speak_many(self, pieces, speed, take=0) -> list[np.ndarray]:
+        """Read (text, voice) pieces. Another take reads them a little differently. One that comes out much too long or too short is read again."""
         best, waiting = {}, list(range(len(pieces)))
-        for seed in range(TRIES):
+        for seed in range(take * TRIES, (take + 1) * TRIES):
             again = []
             for number, sound in zip(waiting, self._read([pieces[n] for n in waiting], seed)):
                 text, sound = pieces[number][0], _trim(sound)

@@ -1,4 +1,5 @@
 """Runs the voice engine for the browser screen: samples, and one audiobook at a time."""
+import bisect
 import gc
 import hashlib
 import io
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 import wave
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -16,14 +18,17 @@ from . import build
 from .book import Book
 from .cast import new_person, voice_of
 from .estimate import Clock, estimate
-from .library import Invalid, Library, chapter_plan, to_chapter
+from .check import Listener, read_wav
+from .library import Invalid, Library, chapter_plan, piece_places, to_chapter
 from .people import Ollama, find_people
+from .pronounce import contains
 from .speakers import SpeakerModel, attribute
 from .speech import quotes
 from .voices import SAMPLE_RATE, Narrator, kind, reason
 
 SAMPLE_CHARS = 700
-WORKING = ("starting", "reading", "writing", "people", "loading", "speakers")
+AGAIN = 2  # how often a Qwen piece with a mistake is read again
+WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers")
 
 
 class _Stopped(Exception):
@@ -36,6 +41,12 @@ def fingerprint(book: dict) -> str:
     voices = [[voice_of(book, who) for who in c["speakers"]] for c in book["chapters"] if c["include"]]
     if any(voice != book["voice"] for chapter in voices for voice in chapter):
         chapters.append(voices)
+    words = [[word, sound] for word, sound in book["sounds"]
+             if any(contains(c["text"], word) for c in book["chapters"] if c["include"])]
+    if words:
+        chapters.append(words)
+    if book.get("takes"):
+        chapters.append(book["takes"])
     content = [book["title"], book["author"], book["voice"], book["speed"], chapters]
     return hashlib.sha256(json.dumps(content).encode()).hexdigest()
 
@@ -47,9 +58,9 @@ class _Timed:
         self._studio, self._clock = studio, clock
         self.measured = {}
 
-    def speak_many(self, pieces, speed):
+    def speak_many(self, pieces, speed, take=0):
         began = time.monotonic()
-        sounds = self._studio.speak_many(pieces, speed)
+        sounds = self._studio.speak_many(pieces, speed, take)
         key = self._clock.key(pieces[0][1])
         if key in self.measured:
             self.measured[key][0] += build.effort([(None, *piece) for piece in pieces])
@@ -60,10 +71,11 @@ class _Timed:
 
 
 class Studio:
-    def __init__(self, library: Library, narrator=Narrator, ollama=Ollama, speakers=SpeakerModel):
+    def __init__(self, library: Library, narrator=Narrator, ollama=Ollama, speakers=SpeakerModel, listener=Listener):
         self._library, self._make_narrator = library, narrator
-        self._make_ollama, self._make_speakers = ollama, speakers
+        self._make_ollama, self._make_speakers, self._make_listener = ollama, speakers, listener
         self._narrator, self._device = None, None
+        self._queue_on, self._jobs = False, 0
         self._voice_lock = threading.Lock()  # the engine speaks one piece at a time
         self._job_lock = threading.Lock()
         self._stop = threading.Event()
@@ -72,7 +84,7 @@ class Studio:
 
     # The voice engine
 
-    def speak_many(self, pieces, speed):
+    def speak_many(self, pieces, speed, take=0):
         """Read (text, voice) pieces aloud. build.generate uses this as its narrator."""
         with self._voice_lock:
             device = self._library.settings()["device"]
@@ -80,28 +92,34 @@ class Studio:
                 self._narrator = None
                 self._narrator = self._make_narrator(device)
                 self._device = device
-            return self._narrator.speak_many(pieces, speed)
+            return self._narrator.speak_many(pieces, speed, take)
 
     def engine(self) -> dict:
         narrator = self._narrator
         return {"name": narrator.name if narrator else None, "notice": narrator.notice if narrator else None}
 
-    def sample(self, pieces, speed: float) -> bytes:
-        """Read the first pieces of a plan."""
+    def sample(self, pieces, speed: float, work: Path | None = None) -> bytes:
+        """Read the first pieces of a plan. work is the folder with the speech of the audiobook."""
         if not pieces:
             raise Invalid("There is no text to read here.")
         chosen, read = [], 0
-        for text, voice, _ in pieces:
+        for text, voice, pause in pieces:
             if read and read + len(text) > SAMPLE_CHARS:
                 break
             read += len(text)
-            chosen.append((text, voice))
+            chosen.append((text, voice, pause))
+        # What was already read for the audiobook is played, so you hear exactly what is in it.
+        files = [build.piece_path(work, text, voice, speed) if work else None for text, voice, _ in chosen]
+        ready = [read_wav(path) if path and path.exists() else None for path in files]
+        new = iter(self.speak_many([(text, voice) for (text, voice, _), sound in zip(chosen, ready) if sound is None], speed)
+                   if any(sound is None for sound in ready) else [])
+        sounds = [next(new) if sound is None else sound for sound in ready]
         out = io.BytesIO()
         with wave.open(out, "wb") as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(SAMPLE_RATE)
-            for sound, (_, _, pause) in zip(self.speak_many(chosen, speed), pieces):
+            for sound, (_, _, pause) in zip(sounds, chosen):
                 audio.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
                 audio.writeframes(b"\0\0" * int(pause * SAMPLE_RATE))
         _free_memory()
@@ -117,12 +135,14 @@ class Studio:
             raise Invalid("The app is still working on another task. Wait for it, or stop it first.")
         self._stop.clear()
         self._give_up = False
-        self.job = {"book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
+        self._jobs += 1
+        self.job = {"id": self._jobs, "book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
                     "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False, "before": 0}
         threading.Thread(target=self._run, args=(work, book_id, *arguments), daemon=True).start()
 
     def pause(self):
-        """Stop reading, keep what was read, and give back the graphics card."""
+        """Stop reading, keep what was read, and give back the graphics card. The queue waits too."""
+        self._queue_on = False
         self._stop.set()
 
     def stop(self):
@@ -151,9 +171,17 @@ class Studio:
             else:
                 self._narrator = None
         _free_memory()
-        if end["state"] == "stopped" and self.job["kind"] == "audiobook":
-            self._library.give_up(self.job["book"])
+        book_id = self.job["book"]
+        if self.job["kind"] == "audiobook":
+            if end["state"] == "stopped":
+                self._library.give_up(book_id)
+            elif end["state"] == "failed":
+                self._library.problem(book_id, end["error"])
+            elif end["state"] == "paused" and (waiting := self._library.queue()):
+                self._library.set_queue([book_id, *waiting])
         self.job.update(end)
+        if self._queue_on:
+            self._next()
 
     def _progress(self, state):
         """Return a function that reports progress and the time left, and stops the job when asked to."""
@@ -184,19 +212,52 @@ class Studio:
 
     def estimate(self, book_id: str) -> dict:
         settings = self._library.settings()
-        found = estimate(self._library.get(book_id), self._library.speech_folder(book_id), self._clock(), settings["mp3"])
+        found = estimate(self._library.get(book_id), self._library.speech_folder(book_id), self._clock(),
+                         settings["mp3"], settings["check"])
         return {**found, "qwen_works": settings["device"] != "cpu"}
 
     def start(self, book_id: str):
+        """Make the audiobook now, or after the ones that are waiting."""
         with self._job_lock:
-            book = self._library.get(book_id)
-            chapters = [(to_chapter(c), pieces) for c in book["chapters"]
-                        if c["include"] and (pieces := chapter_plan(book, c))]
-            if not chapters:
-                raise Invalid("Choose at least one chapter that has text.")
-            if not shutil.which("ffmpeg"):
-                raise Invalid("ffmpeg is not installed.")
-            self._begin(book_id, "audiobook", chapters[0][0].title, self._make, book, *zip(*chapters))
+            ready = self._prepare(book_id)
+            waiting = [other for other in self._library.queue() if other != book_id]
+            self._queue_on = True
+            if not self.busy():
+                self._library.set_queue(waiting)
+                self._begin(*ready)
+            elif self.job["book"] == book_id and self.job["kind"] == "audiobook":
+                raise Invalid("The app is already making this audiobook.")
+            else:
+                self._library.set_queue([*waiting, book_id])
+
+    def _prepare(self, book_id):
+        """What _begin needs to make this audiobook."""
+        book, settings = self._library.get(book_id), self._library.settings()
+        chapters = [(to_chapter(c), pieces) for c in book["chapters"]
+                    if c["include"] and (pieces := chapter_plan(book, c))]
+        if not chapters:
+            raise Invalid("Choose at least one chapter that has text.")
+        if not shutil.which("ffmpeg"):
+            raise Invalid("ffmpeg is not installed.")
+        if settings["check"] and self._make_listener is Listener and not find_spec("transformers"):
+            raise Invalid("The mistake check needs the graphics card version of the app. Turn it off in Settings.")
+        return book_id, "audiobook", chapters[0][0].title, self._make, book, *zip(*chapters)
+
+    def leave_queue(self, book_id: str):
+        self._library.set_queue([other for other in self._library.queue() if other != book_id])
+
+    def start_queue(self):
+        self._queue_on = True
+        self._next()
+
+    def _next(self):
+        with self._job_lock:
+            while not self.busy() and (waiting := self._library.queue()):
+                self._library.set_queue(waiting[1:])
+                try:
+                    self._begin(*self._prepare(waiting[0]))
+                except Invalid as error:
+                    self._library.problem(waiting[0], str(error))
 
     def _make(self, book_id, book, chapters, plans):
         job, settings = self.job, self._library.settings()
@@ -215,25 +276,164 @@ class Studio:
                          - clock.reading(plans, book["speed"], work))
         cover = work.parent / "cover"
         details = Book(book["title"], book["author"], list(chapters), cover.read_bytes() if cover.exists() else None)
-        timed = _Timed(self, clock)
+        timed, notice = _Timed(self, clock), False
         try:
             wavs = build.generate(plans, timed, book["speed"], work,
                                   lambda done, total, number: reading(done, total, chapter=chapters[number - 1].title),
                                   clock.cost)
+            notice = bool(self.engine()["notice"])
+            if settings["check"]:
+                wavs = self._check(book_id, book, plans, chapters, book["speed"], work, timed, clock) or wavs
         finally:
             for key, (effort, seconds) in timed.measured.items():
                 if effort:
-                    self._library.measure(key, effort, seconds, bool(self.engine()["notice"]))
+                    self._library.measure(key, effort, seconds, notice or bool(self.engine()["notice"]))
         job.update(state="writing", seconds_left=None, before=0, done=0, total=len(chapters))
         output = self._library.output_path(book_id, build.safe_name(book["title"]))
         build.write_m4b(details, chapters, wavs, output, work, writing)
         if settings["mp3"]:
             build.write_mp3s(details, chapters, wavs, output.with_suffix(""), writing)
+        used = {build.piece_path(work, text, voice, book["speed"]).name for pieces in plans for text, voice, _ in pieces}
+        mistakes = self._library.get(book_id).get("mistakes") or []
+        self._library.set_mistakes(book_id, [m for m in mistakes if m["file"] in used])
         if settings["keep_speech"]:
             build.tidy(plans, book["speed"], work)
         else:
             shutil.rmtree(work)
-        self._library.finished(book_id, output, fingerprint(book))
+        takes = self._library.get(book_id).get("takes")  # the check may have read sentences again
+        self._library.finished(book_id, output, fingerprint({**book, "takes": takes}))
+
+    # Mistakes
+
+    def _check(self, book_id, book, plans, chapters, speed, work, narrator, clock):
+        """Listen to every new piece, read bad Qwen pieces again, and list the mistakes that stay.
+
+        Returns the chapters' files if they changed.
+        """
+        places = {}
+        # Whisper may write a name as the book does or as it sounds, so both count as right.
+        written = [plan for c in book["chapters"] if c["include"] and (plan := chapter_plan(book, c, as_written=True))]
+        for number, pieces in enumerate(plans):
+            for (text, voice, _), (spelled, _, _) in zip(pieces, written[number]):
+                places.setdefault(build.piece_path(work, text, voice, speed), (text, voice, chapters[number].title, spelled))
+        known_file = work / build.CHECKED
+        known = json.loads(known_file.read_text(encoding="utf-8")) if known_file.exists() else {}
+        known = {path.name: known[path.name] for path in places if path.name in known
+                 and known[path.name]["read"] == path.stat().st_mtime_ns}
+
+        def save():
+            known_file.write_text(json.dumps(known), encoding="utf-8")
+
+        def listen(paths):
+            with self._voice_lock:  # make room on the graphics card
+                self._narrator = None
+            _free_memory()
+            self.job.update(state="loading", seconds_left=None, before=0, done=0, total=0)
+            listener = self._make_listener(self._library.settings()["device"])
+            progress, done, total = self._progress("checking"), 0, sum(len(places[path][0]) for path in paths)
+            began = time.monotonic()
+            paths = sorted(paths, key=lambda path: len(places[path][0]))
+            for at in range(0, len(paths), listener.at_once):
+                group = paths[at:at + listener.at_once]
+                found = listener.check([(places[path][0], places[path][3]) for path in group], [read_wav(path) for path in group])
+                for path, (wrong, heard) in zip(group, found):
+                    known[path.name] = {"read": path.stat().st_mtime_ns, "wrong": wrong, "heard": heard}
+                    done += len(places[path][0])
+                save()
+                progress(done, total)
+            narrator.measured[clock.check] = [done, time.monotonic() - began]
+            del listener
+            _free_memory()
+
+        def bad(paths):
+            return [path for path in paths if known[path.name]["wrong"] >= 1]
+
+        try:
+            new = [path for path in places if path.name not in known]
+            changed = False
+            if new:
+                listen(new)
+            again = [path for path in bad(new) if kind(places[path][1]) == "qwen"]
+            for _ in range(AGAIN):
+                if not again:
+                    break
+                before = {path: (path.read_bytes(), known[path.name]) for path in again}
+                progress, done, take = self._progress("repairing"), 0, self._library.new_take(book_id)
+                for at in range(0, len(again), build.QWEN_AT_ONCE):
+                    group = again[at:at + build.QWEN_AT_ONCE]
+                    for path, sound in zip(group, narrator.speak_many([places[p][:2] for p in group], speed, take)):
+                        build.write_wav(path, sound)
+                    done += len(group)
+                    progress(done, len(again))
+                listen(again)
+                for path, (sound, found) in before.items():  # keep the better reading
+                    if found["wrong"] <= known[path.name]["wrong"]:
+                        path.write_bytes(sound)
+                        known[path.name] = {**found, "read": path.stat().st_mtime_ns}
+                save()
+                changed, again = True, bad(again)
+        except (_Stopped, Invalid):
+            raise
+        except Exception as error:  # hours of reading should not be lost because of the check
+            self._library.problem(book_id, f"The mistake check did not work: {reason(error)}")
+            return None
+        self._library.set_mistakes(book_id, [
+            {"file": path.name, "text": places[path][3], "voice": places[path][1], "chapter": places[path][2],
+             "heard": known[path.name]["heard"]} for path in bad(places)])
+        self.job.update(state="starting", seconds_left=None)
+        return build.generate(plans, narrator, speed, work, lambda *_: None) if changed else None
+
+    def _piece(self, book_id, file):
+        """A piece of a finished audiobook, as (path, text, voice, speed)."""
+        book, work = self._library.get(book_id), self._library.speech_folder(book_id)
+        for chapter in book["chapters"]:
+            for text, voice, _ in chapter_plan(book, chapter) if chapter["include"] else ():
+                path = build.piece_path(work, text, voice, book["speed"])
+                if path.name == file and path.exists():
+                    return path, text, voice, book["speed"]
+        raise Invalid("The text or voice of this sentence has changed since. Make the audiobook again first.")
+
+    def pieces_from(self, book_id, number, position) -> list:
+        """The pieces of a chapter, from the one at this place in its text."""
+        book = self._library.get(book_id)
+        chapter = self._library.chapter(book["chapters"], number)
+        return chapter_plan(book, chapter)[max(0, bisect.bisect(piece_places(book, chapter), position) - 1):]
+
+    def piece_at(self, book_id, number, position) -> str:
+        """The name of the file with the piece at this place in a chapter."""
+        pieces = self.pieces_from(book_id, number, position)
+        if not pieces:
+            raise Invalid("There is no text to read here.")
+        text, voice, _ = pieces[0]
+        return build.piece_path(self._library.speech_folder(book_id), text, voice, self._library.get(book_id)["speed"]).name
+
+    def play(self, book_id, file) -> Path:
+        return self._piece(book_id, file)[0]
+
+    def read_again(self, book_id, file) -> Path:
+        """Read one piece in a new way. It is used the next time the audiobook is made."""
+        if self.busy() and self.job["book"] == book_id:
+            raise Invalid("The app is working on this book. Pause it first.")
+        path, text, voice, speed = self._piece(book_id, file)
+        if kind(voice) != "qwen":
+            raise Invalid("Kokoro reads the same words the same way every time. "
+                          "Change the text, the voice or the pronunciation instead.")
+        sound, = self.speak_many([(text, voice)], speed, self._library.new_take(book_id))
+        build.write_wav(path, sound)
+        _free_memory()
+        return path
+
+    def accept(self, book_id, file):
+        """Take a sentence off the list of mistakes."""
+        book = self._library.get(book_id)
+        self._library.set_mistakes(book_id, [m for m in book.get("mistakes") or [] if m["file"] != file])
+        known_file = self._library.speech_folder(book_id) / build.CHECKED
+        if known_file.exists():
+            known = json.loads(known_file.read_text(encoding="utf-8"))
+            path = known_file.with_name(file)
+            if file in known and path.exists():
+                known[file] = {**known[file], "wrong": 0, "read": path.stat().st_mtime_ns}
+                known_file.write_text(json.dumps(known), encoding="utf-8")
 
     # Characters
 

@@ -167,10 +167,10 @@ class Narrator:
     def name(self):
         return self.engine.name
 
-    def speak_many(self, pieces, speed) -> list[np.ndarray]:
+    def speak_many(self, pieces, speed, take=0) -> list[np.ndarray]:
         """Read (text, voice) pieces. Qwen reads its pieces together."""
         qwen = [piece for piece in pieces if kind(piece[1]) == "qwen"]
-        sounds = iter(self._speak_qwen(qwen, speed) if qwen else [])
+        sounds = iter(self._speak_qwen(qwen, speed, take) if qwen else [])
         return [next(sounds) if kind(voice) == "qwen" else self._speak_kokoro(text, voice, speed)
                 for text, voice in pieces]
 
@@ -181,14 +181,14 @@ class Narrator:
         """Give back the memory Qwen takes on the graphics card."""
         self._qwen = None
 
-    def _speak_qwen(self, pieces, speed):
+    def _speak_qwen(self, pieces, speed, take):
         if self._device == "cpu":
             raise VoiceError("The Qwen voices need the graphics card. Choose it in Settings, or use Kokoro voices.")
         # As with Kokoro, the first request after starting ROCm can fail once.
         for last_try in (False, True):
             try:
                 self._qwen = self._qwen or self._make_qwen()
-                return self._qwen.speak_many(pieces, speed)
+                return self._qwen.speak_many(pieces, speed, take)
             except VoiceError:
                 raise
             except Exception as error:
@@ -219,21 +219,30 @@ def data_folder() -> Path:
     return folder
 
 
-def _model_folder() -> Path:
-    folder = data_folder()
-    for name, digest in MODEL_FILES.items():
-        target = folder / name
-        if target.exists():
-            continue
-        say(f"Downloading {name} (first time only)...")
-        partial = target.with_suffix(".part")
-        checksum = hashlib.sha256()
-        with urllib.request.urlopen(MODEL_URL + name) as response, open(partial, "wb") as out:
+def download(name, url, digest, folder="") -> Path:
+    """A file the app needs, downloaded the first time and checked."""
+    target = data_folder() / folder / name
+    if target.exists():
+        return target
+    target.parent.mkdir(exist_ok=True)
+    say(f"Downloading {name} (first time only)...")
+    partial = target.with_suffix(".part")
+    checksum = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
             while block := response.read(1 << 20):
                 checksum.update(block)
                 out.write(block)
-        if checksum.hexdigest() != digest:
-            partial.unlink()
-            raise VoiceError(f"The download of {name} was damaged. Please try again.")
-        partial.replace(target)
+    except OSError as error:
+        raise VoiceError(f"{name} could not be downloaded: {reason(error)}") from error
+    if checksum.hexdigest() != digest:
+        partial.unlink()
+        raise VoiceError(f"The download of {name} was damaged. Please try again.")
+    partial.replace(target)
+    return target
+
+
+def _model_folder() -> Path:
+    for name, digest in MODEL_FILES.items():
+        folder = download(name, MODEL_URL + name, digest).parent
     return folder

@@ -43,7 +43,7 @@ class Line:
         return self.y1 - self.y0
 
 
-def read_pdf(path, name: str = "") -> Book:
+def read_pdf(path, name: str = "", progress=lambda done, total: None) -> Book:
     try:
         with pypdfium2.PdfDocument(path) as document:
             count = len(document)
@@ -59,9 +59,12 @@ def read_pdf(path, name: str = "") -> Book:
     lines = [_lines(page, number) for number, page in enumerate(pages)]
     heights = [page["height"] for page in pages]
     characters = sum(len(line.text) for page in lines for line in page)
-    if characters < 40 * max(count, 1):
-        raise BookError("This PDF has almost no text. It probably consists of scanned images, "
-                        "which cannot be read yet.")
+    if characters < 40 * max(count, 1):  # a scan: the pages are pictures
+        from .ocr import read_pages
+        lines = [[Line(text, number, x0, y0, x1, y1, size, False, False) for text, x0, y0, x1, y1, size in page]
+                 for number, page in enumerate(read_pages(path, progress))]
+        if not any(lines):
+            raise BookError("No readable text was found in this PDF.")
 
     sizes = Counter()
     for page in lines:
@@ -78,7 +81,7 @@ def read_pdf(path, name: str = "") -> Book:
     title = clean(details.get("Title", ""))
     if not title or re.search(r"\.(docx?|pdf|indd|tex|qxd)$|^(untitled|microsoft word)", title, re.I):
         title = name or Path(path).stem
-    return Book(title, clean(details.get("Author", "")) or "Unknown author", chapters, cover)
+    return Book(title, re.sub(r"^(anonymous|unknown)$", "", clean(details.get("Author", "")), flags=re.I) or "Unknown author", chapters, cover)
 
 
 def _outline(document) -> list[tuple[int, str]]:

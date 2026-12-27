@@ -71,6 +71,7 @@ input[type=checkbox]:indeterminate { background-image: url("data:image/svg+xml,%
 .list li:hover { background: var(--hover); }
 .list a { flex: 1; min-width: 0; display: grid; grid-template-columns: 48px 1fr 110px 150px; align-items: center; gap: 18px; padding: 12px; color: inherit; text-decoration: none; }
 .list img, .list .blank { width: 48px; height: 68px; object-fit: cover; border: 1px solid var(--border); border-radius: 3px; background: var(--panel-2); }
+.list .line { width: 124px; padding-inline: 0; margin-right: 8px; }
 .list .name { font: 16px/1.4 var(--font-title); overflow-wrap: anywhere; }
 .status { white-space: nowrap; }
 .status::before { content: "●"; margin-right: 7px; }
@@ -142,6 +143,13 @@ progress::-moz-progress-bar { background: var(--accent); }
 #people .minor input:not([type]) { color: var(--muted); }
 #people .standard .serif { font-size: 16px; color: var(--accent-strong); }
 #people select { width: 100%; }
+.listed .row { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.listed ul { list-style: none; margin: 0; padding: 0; }
+.listed li { display: grid; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--row-line); }
+.listed li:last-child { border-bottom: 0; }
+#word-list li { grid-template-columns: 1fr 1fr 130px 84px 90px; }
+#mistake-list li { grid-template-columns: 1fr 84px 104px 84px; }
+#mistake-list small { display: block; margin-top: 3px; }
 .foot { margin-top: 14px; text-align: right; }
 
 /* Settings */
@@ -168,5 +176,6 @@ dialog .row { margin-top: 20px; }
   #people li { grid-template-columns: 1fr 1fr; } #people li > div { grid-column: 1 / -1; } #people li > span:empty { display: none; }
   #cast .row { flex-wrap: wrap; } #cast .row > :first-child { flex-basis: 100%; }
   .editor .row { flex-wrap: wrap; } .editor .row > :first-child { flex-basis: 100%; }
+  #word-list li, #mistake-list li { grid-template-columns: 1fr 1fr; } #mistake-list li > div { grid-column: 1 / -1; }
   .settings label { flex-wrap: wrap; } .settings input[name=output_folder], .settings select { width: 100%; }
 }

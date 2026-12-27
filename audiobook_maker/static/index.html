@@ -20,6 +20,7 @@
     <button class="primary" id="add">Add book</button>
     <input type="file" id="file" accept=".epub,.pdf,application/epub+zip,application/pdf" multiple hidden>
   </div>
+  <div id="queue" class="panel job" hidden><div class="row"><span id="queue-text"></span><button id="queue-start">Start</button></div></div>
   <ul id="list" class="list"></ul>
   <div id="empty" class="empty" hidden>
     <p class="serif">No books yet</p>
@@ -57,7 +58,7 @@
     <audio id="audio" preload="metadata"></audio>
   </section>
 
-  <nav class="tabs parts"><button data-part="text">Text</button><button data-part="cast">Characters</button></nav>
+  <nav class="tabs parts"><button data-part="text">Text</button><button data-part="cast">Characters</button><button data-part="words">Pronunciation</button><button data-part="mistakes" id="mistakes-tab"></button></nav>
 
   <section id="cast" class="panel" hidden>
     <div class="row">
@@ -71,6 +72,19 @@
       <button id="find">Find characters</button>
     </div>
     <ul id="people"></ul>
+  </section>
+
+  <section id="words" class="panel listed" hidden>
+    <div class="row">
+      <p class="muted">Write names and unusual words the way they should sound, such as Hermione as Her-my-oh-nee.</p>
+      <button id="add-word">Add word</button>
+    </div>
+    <ul id="word-list"></ul>
+  </section>
+
+  <section id="mistakes" class="panel listed" hidden>
+    <div class="row"><p class="muted">The check heard something different here. Listen first: often only the spelling differs. Changes are used when you make the audiobook again.</p></div>
+    <ul id="mistake-list"></ul>
   </section>
 
   <section id="work" class="work">
@@ -87,6 +101,7 @@
         <span id="saved" class="muted" role="status"></span>
         <button id="view" title="See who says each line, and change it">Show speakers</button>
         <button id="listen" title="Reads the text you have selected, or from where the cursor is">Listen</button>
+        <button id="again" title="Reads the sentences at the cursor in a new way, for the next time you make the audiobook">Read again</button>
         <button id="restore">Restore original</button>
       </div>
       <textarea id="text" aria-label="Chapter text" lang="en"></textarea>
@@ -111,6 +126,7 @@
       </select></label>
     <label><span>Ollama model that lists the characters<small id="ollama"></small></span><select name="ollama_model"></select></label>
     <label><span>Save audiobooks in<small id="folder-error" class="bad"></small></span><input name="output_folder" class="mono" spellcheck="false"></label>
+    <label><span>Check for mistakes<small>Listens to the speech, reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong. Takes longer, and downloads 1.6 GB the first time.</small></span><input type="checkbox" name="check"></label>
     <label><span>Also save one MP3 per chapter</span><input type="checkbox" name="mp3"></label>
     <label><span>Keep speech for quick changes<small>After an edit, only the changed sentences are read again. Uses about 170 MB per hour of audio.</small></span><input type="checkbox" name="keep_speech"></label>
   </form>

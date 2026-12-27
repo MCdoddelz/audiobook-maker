@@ -7,7 +7,8 @@ from .library import chapter_plan
 from .voices import kind
 
 # Seconds for each unit of build.effort, measured on an RX 7900 XTX and its computer's CPU.
-FIRST_GUESS = {"qwen": 0.045, "kokoro-gpu": 0.0012, "kokoro-cpu": 0.012}
+FIRST_GUESS = {"qwen": 0.045, "kokoro-gpu": 0.0012, "kokoro-cpu": 0.012,
+               "check-gpu": 0.0015, "check-cpu": 0.015}  # the mistake check, for each character
 GUESS_WEIGHT = 2000  # units of effort after which a measurement counts as much as the guess
 STARTING = 15  # seconds to load the voices
 CHARS_PER_SECOND = 15  # of speech
@@ -28,6 +29,7 @@ class Clock:
 
     def __init__(self, measured: dict, device: str):
         self.kokoro = "kokoro-cpu" if device == "cpu" or measured.get("no_gpu") else "kokoro-gpu"
+        self.check = "check-cpu" if self.kokoro == "kokoro-cpu" else "check-gpu"
         self._rates = rates(measured)
 
     def key(self, voice) -> str:
@@ -35,6 +37,9 @@ class Clock:
 
     def cost(self, batch) -> float:
         return build.effort(batch) * self._rates[self.key(batch[0][2])]
+
+    def checking(self, characters) -> float:
+        return characters * self._rates[self.check]
 
     def reading(self, plans, speed, work) -> float:
         return sum(map(self.cost, build.batches(build.missing(plans, speed, work))))
@@ -44,17 +49,21 @@ def book_plans(book) -> list:
     return [pieces for c in book["chapters"] if c["include"] and (pieces := chapter_plan(book, c))]
 
 
-def estimate(book, work, clock: Clock, mp3: bool) -> dict:
+def estimate(book, work, clock: Clock, mp3: bool, check: bool) -> dict:
     """The seconds left for the book as it is now, and with all voices of one kind."""
     def seconds(plans):
-        reading = clock.reading(plans, book["speed"], work)
+        todo = build.missing(plans, book["speed"], work)
+        reading = sum(map(clock.cost, build.batches(todo)))
+        if check:
+            reading += clock.checking(sum(len(text) for _, text, *_ in todo))
         speech = sum(len(text) for pieces in plans for text, _, _ in pieces) / CHARS_PER_SECOND / book["speed"]
         at_once = min(os.cpu_count() or 1, len(plans)) or 1
         writing = speech / WRITING_SPEED / at_once * (2 if mp3 else 1)
         return reading, round(reading + writing + (STARTING if reading else 0))
 
     plans = book_plans(book)
-    left, total = seconds(plans)
+    total = seconds(plans)[1]
+    left = clock.reading(plans, book["speed"], work)
     whole = clock.reading(plans, book["speed"], work / "nothing read yet")
     result = {"seconds": total, "done": 1 - left / whole if whole else 0,
               "qwen_used": any(kind(voice) == "qwen" for pieces in plans for _, voice, _ in pieces)}

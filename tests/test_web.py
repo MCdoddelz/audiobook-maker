@@ -23,7 +23,7 @@ class Narrator:
         self.spoken.append(text)
         return np.full(2400, 0.2, dtype=np.float32)
 
-    def speak_many(self, pieces, speed):
+    def speak_many(self, pieces, speed, take=0):
         return [self.speak(text, voice, speed) for text, voice in pieces]
 
     def rest(self):
