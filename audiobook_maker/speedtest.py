@@ -10,6 +10,7 @@ import numpy as np
 
 from . import ffmpeg
 from .people import FIND, FOUND
+from .qwen import AT_ONCE, CLIP_TEXT, CLIPS as FOLDER
 from .speakers import attribute
 from .voices import DEFAULT_VOICE, SAMPLE_RATE, TEST_SENTENCE, VoiceError, best_card, reason
 
@@ -54,7 +55,7 @@ def _result(speed, unit, device, trouble=None) -> dict:
 def test_voice(narrator, voice) -> dict:
     """How many seconds of speech one second of work gives."""
     narrator.speak_many([(TEST_SENTENCE, voice)], 1.0)  # loads the voice, which does not count
-    pieces = [(line, voice) for line in STORY.split("\n\n")] * 2
+    pieces = ([(line, voice) for line in STORY.split("\n\n")] * 2)[:AT_ONCE]  # as many as Qwen reads together
     began = time.perf_counter()
     sounds = narrator.speak_many(pieces, 1.0)
     taken = time.perf_counter() - began
@@ -82,7 +83,6 @@ def test_speakers(model) -> dict:
 
 def test_check(listener) -> dict:
     """How many seconds of speech it hears in one second."""
-    from .qwen import CLIP_TEXT, CLIPS as FOLDER
     sounds = []
     for name in CLIPS:
         result = ffmpeg.run("-i", FOLDER / f"{name}.flac", "-f", "f32le", "-ar", SAMPLE_RATE, "-ac", "1", "-")
