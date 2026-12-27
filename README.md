@@ -3,7 +3,32 @@
 Turns an English EPUB, PDF or Kindle book into an audiobook with chapters, using AI voices on your own computer.
 Linux only. It uses an AMD RX 7900 series card. If the card cannot be used, Kokoro voices fall back to the CPU.
 
-## Install
+## Install with Docker
+
+You need [Docker with Compose](https://docs.docker.com/engine/install/), for the graphics card
+[AMD's Linux driver](https://rocm.docs.amd.com/en/latest/install/rocm.html), and about 20 GB of free space.
+
+    ./docker-setup.sh
+
+This builds the app, tests the voice, and starts it at http://localhost:8765. Run it without `sudo`; it asks for your password if Docker needs it.
+From then on the app starts by itself with the computer. It only uses the graphics card while it works.
+
+| To do | Command, in this folder |
+| --- | --- |
+| update | `git pull && ./docker-setup.sh` |
+| stop, or start again | `sudo docker compose stop`, `sudo docker compose start` |
+| see what the app says | `sudo docker compose logs` |
+| save audiobooks somewhere else | `./docker-setup.sh /path/to/folder` |
+| remove it, but keep your books | `sudo docker compose down` |
+
+- Books, voices, settings and downloaded models stay in the same folders as without Docker, so you can go from one to the other.
+  Do not run both at the same time.
+- The app only sees its own folders and the one for audiobooks. That is why another folder has to be given to the script first.
+- [Ollama](https://ollama.com) stays a separate program. The app finds it on port 11434, also when it runs in Docker itself.
+- **Turn off the computer afterwards** uses a small helper outside Docker, which the script installs for your user
+  (`audiobook-maker-power` in `~/.config/systemd/user`).
+
+## Install without Docker
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and ffmpeg. For the graphics card you also need
 [AMD's Linux driver](https://rocm.docs.amd.com/en/latest/install/rocm.html) and membership of the `render` and `video` groups.
@@ -17,7 +42,7 @@ The installer ends with a speed test of the graphics card and the CPU.
 
     .venv/bin/audiobook-maker
 
-This opens the app in your browser, at http://localhost:8765. Leave the terminal open while you use it.
+This opens the app in your browser, at http://localhost:8765. Leave the terminal open while you use it. With Docker, just open that address.
 
 - Add an EPUB, PDF, MOBI or AZW3 with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
@@ -113,7 +138,7 @@ Clear scans give almost perfect text; look for wrong letters in poor ones. PDFs 
 MOBI, AZW and AZW3 files are read with [KindleUnpack](https://github.com/iscc/mobi). Copy-protected books, which includes most books
 bought from Amazon, and the newer KFX files cannot be read.
 
-## Update
+## Update without Docker
 
     git pull
     uv pip install --python .venv/bin/python -e ".[gpu]"

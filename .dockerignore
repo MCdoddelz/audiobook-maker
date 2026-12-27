@@ -1,0 +1,4 @@
+*
+!pyproject.toml
+!audiobook_maker
+**/__pycache__

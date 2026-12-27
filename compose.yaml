@@ -1,0 +1,28 @@
+# Run ./docker-setup.sh once before you use this. It writes the folders and numbers used here in the file .env.
+services:
+  audiobook-maker:
+    build: .
+    image: audiobook-maker
+    container_name: audiobook-maker
+    restart: unless-stopped
+    init: true
+    user: "${USER_ID:?Run ./docker-setup.sh first}:${GROUP_ID}"
+    # The app only answers this computer, and finds Ollama at the same address as without Docker.
+    network_mode: host
+    environment:
+      HOME: ${HOME_FOLDER}
+      USER: ${USER_NAME}
+      XDG_DATA_HOME: ${DATA}
+      XDG_CACHE_HOME: ${CACHE}
+      HF_HOME: ${MODELS}
+      MIOPEN_USER_DB_PATH: ${CACHE}/miopen
+      MIOPEN_CUSTOM_CACHE_DIR: ${CACHE}/miopen
+      AUDIOBOOK_MAKER_POWER: ${DATA}/audiobook-maker/power
+      OLLAMA_HOST: ${OLLAMA_HOST:-localhost:11434}
+    # The folders have the same place inside as outside, so the library works with and without Docker.
+    volumes:
+      - ${DATA}/audiobook-maker:${DATA}/audiobook-maker
+      - ${AUDIOBOOKS}:${AUDIOBOOKS}
+      - ${MODELS}:${MODELS}
+      - ${CACHE}:${CACHE}
+      - /etc/localtime:/etc/localtime:ro

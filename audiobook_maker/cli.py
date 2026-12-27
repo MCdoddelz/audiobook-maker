@@ -30,8 +30,8 @@ def _speed(value: str) -> float:
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB or PDF into an audiobook. Without a book, it opens the browser screen.")
-    parser.add_argument("book", nargs="?", type=Path, help="the EPUB or PDF file; leave it out to open the browser screen")
+    parser = argparse.ArgumentParser(prog="audiobook-maker", description="Turn an English EPUB, PDF or Kindle book into an audiobook. Without a book, it opens the browser screen.")
+    parser.add_argument("book", nargs="?", type=Path, help="the book file; leave it out to open the browser screen")
     parser.add_argument("--list", action="store_true", help="show the chapters and stop")
     parser.add_argument("--chapters", type=_numbers, metavar="3-10,12", help="read only these chapters")
     parser.add_argument("--voice", default=voices.DEFAULT_VOICE, choices=[*voices.ENGLISH_VOICES, *voices.QWEN_VOICES], metavar="NAME",
@@ -44,6 +44,7 @@ def _parser():
     parser.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto",
                         help="auto uses the graphics card and falls back to the CPU")
     parser.add_argument("--port", type=int, default=8765, help="port of the browser screen, default 8765")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     parser.add_argument("--check", action="store_true", help="test the graphics card and the CPU and compare their speed, then stop")
     return parser
 
@@ -106,7 +107,7 @@ def _run(options):
         return
     if options.book is None:
         from .web import serve
-        serve(options.port)
+        serve(options.port, not options.no_browser)
         return
     if not options.book.is_file():
         raise BookError(f"{options.book} was not found.")

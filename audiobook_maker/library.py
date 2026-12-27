@@ -97,7 +97,8 @@ def _folder(value):
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise Invalid(f"That folder cannot be used: {error.strerror}.") from None
+        hint = " The app runs in Docker, so first run ./docker-setup.sh with this folder." if os.environ.get("AUDIOBOOK_MAKER_POWER") else ""
+        raise Invalid(f"That folder cannot be used: {error.strerror}.{hint}") from None
     if not os.access(folder, os.W_OK):
         raise Invalid("You are not allowed to save files in that folder.")
     return value.strip()

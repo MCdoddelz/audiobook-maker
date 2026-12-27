@@ -1,0 +1,14 @@
+# Added by ./docker-setup.sh when there is an AMD graphics card.
+services:
+  audiobook-maker:
+    build:
+      args:
+        GPU: 1
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${KFD_GROUP}"
+      - "${RENDER_GROUP}"
+    security_opt:
+      - seccomp:unconfined  # AMD recommends this for memory mapping

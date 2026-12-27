@@ -421,7 +421,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     return app
 
 
-def serve(port: int):
+def serve(port: int, open_browser: bool = True):
     library = Library()
     address = f"http://localhost:{port}"
     try:
@@ -433,5 +433,6 @@ def serve(port: int):
                          f"Otherwise choose another port with --port.") from None
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     say(f"Audiobook Maker is running at {address}\nLeave this window open. Press Ctrl+C to stop.")
-    threading.Timer(0.5, webbrowser.open, [address]).start()
+    if open_browser:
+        threading.Timer(0.5, webbrowser.open, [address]).start()
     server.serve_forever()

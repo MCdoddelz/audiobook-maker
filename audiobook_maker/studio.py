@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -24,6 +23,7 @@ from .estimate import Clock, estimate
 from .check import Listener, read_wav
 from .library import Invalid, Library, chapter_plan, piece_places, to_chapter
 from .people import Ollama, OllamaError, find_people
+from .power import PowerError, turn_off
 from .pronounce import contains
 from .speakers import SpeakerModel, attribute
 from .speech import quotes
@@ -39,17 +39,6 @@ TIME_TO_CANCEL = 60  # seconds before the computer turns off
 
 class _Stopped(Exception):
     pass
-
-
-def turn_off():
-    """Turn off the computer."""
-    try:
-        done = subprocess.run(["systemctl", "poweroff", "--no-ask-password"], capture_output=True, text=True, timeout=30)
-        problem = done.stderr.strip() if done.returncode else ""
-    except (OSError, subprocess.TimeoutExpired) as error:
-        problem = str(error)
-    if problem:
-        raise Invalid(f"The computer could not be turned off: {problem}")
 
 
 def fingerprint(book: dict) -> str:
@@ -256,7 +245,7 @@ class Studio:
             self._off, self._off_timer, self._off_at = False, None, None
         try:
             self._turn_off()
-        except Invalid as error:
+        except PowerError as error:
             self._off_problem = str(error)
 
     def _remember_end(self, book_id, state, error=None):

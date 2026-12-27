@@ -2,13 +2,14 @@ import io
 import json
 import struct
 import subprocess
+import threading
 import time
 import zipfile
 
 import pytest
 from PIL import Image
 
-from audiobook_maker import backup, studio
+from audiobook_maker import backup, power, studio
 from audiobook_maker.book import BookError, read_book
 from audiobook_maker.library import Library
 from audiobook_maker.studio import Studio
@@ -372,6 +373,28 @@ def test_the_computer_stays_on(off, book, action):  # noqa: F811
 
 
 def test_a_computer_that_will_not_turn_off(monkeypatch):
-    monkeypatch.setattr(studio.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "Not allowed"))
-    with pytest.raises(studio.Invalid, match="Not allowed"):
-        studio.turn_off()
+    monkeypatch.setattr(power.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "Not allowed"))
+    with pytest.raises(power.PowerError, match="Not allowed"):
+        power.turn_off()
+
+
+@pytest.mark.parametrize("answer,message", [("seen", None), ("Not allowed", "Not allowed"), (None, "nothing outside")])
+def test_turning_off_from_docker(tmp_path, monkeypatch, answer, message):
+    """The app writes a request, and a service outside Docker removes it."""
+    monkeypatch.setenv(power.HOST_FOLDER, str(tmp_path))
+    monkeypatch.setattr(power, "ANSWER_TIME", 0.5)
+
+    def service():
+        while not (tmp_path / "power-off").exists():
+            time.sleep(0.01)
+        (tmp_path / "power-off").unlink()
+        if answer != "seen":
+            (tmp_path / "power-off-failed").write_text(answer)
+    if answer:
+        threading.Thread(target=service, daemon=True).start()
+    if message:
+        with pytest.raises(power.PowerError, match=message):
+            power.turn_off()
+    else:
+        power.turn_off()
+    assert not (tmp_path / "power-off").exists()

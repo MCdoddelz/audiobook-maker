@@ -12,3 +12,4 @@ build/
 *.epub
 *.pdf
 !examples/*.epub
+.env
