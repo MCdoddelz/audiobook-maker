@@ -12,7 +12,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
 from .book import BookError
-from .cast import BEST, QWEN, RECOMMENDED
+from .cast import BEST, QWEN, RECOMMENDED, own_voices
 from .library import Invalid, Library, chapter_plan, example_line, example_with, valid_voice, words
 from .people import Ollama, OllamaError
 from .pronounce import pronounce
@@ -40,7 +40,7 @@ def _full(library, book_id, book):
     chapters = [{"title": c["title"], "include": c["include"], "words": words(c["text"])} for c in book["chapters"]]
     lines = lines_by_speaker(book["chapters"])
     return {**_summary(library, book_id, book), "chapters": chapters, "female": book["female"], "male": book["male"],
-            "cast": [{**person, "lines": lines[person["id"]]} for person in book["cast"]],
+            "cast": [{**person, "own": own_voices(person), "lines": lines[person["id"]]} for person in book["cast"]],
             "pronunciation": book["words"],
             "mistakes": book.get("mistakes") or [],
             "unassigned": sum(c["speakers"].count(None) for c in book["chapters"] if c["include"])}
@@ -185,7 +185,9 @@ def create_app(library: Library, studio: Studio) -> Flask:
                 raise Invalid("Write the word and how it should sound.")
             pieces = [(pronounce(example_with(book, word), [(word, sound)]), book["voice"], 0)]
         elif "voice" in wanted:  # try a voice, with a line of the character it is meant for
-            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, valid_voice(wanted["voice"]), 0)]
+            described = [made["voice"] for person in book["cast"] for made in own_voices(person)["voices"]]
+            voice = wanted["voice"] if wanted["voice"] in described else valid_voice(wanted["voice"])
+            pieces = [(example_line(book, wanted.get("who") or -1) or EXAMPLE, voice, 0)]
         else:
             start, end = wanted.get("start"), wanted.get("end")
             if not isinstance(start, int) or not isinstance(end, int) or start < 0:
@@ -245,6 +247,21 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def remove_person(book_id, person):
         into = request.args.get("into", type=int)
         return jsonify(_full(library, book_id, library.remove_person(book_id, person, into)))
+
+    @app.post("/api/books/<book_id>/cast/<int:person>/describe")
+    def describe_voice(book_id, person):
+        studio.describe(book_id, person)
+        return "", 204
+
+    @app.post("/api/books/<book_id>/cast/<int:person>/voice")
+    def make_voice(book_id, person):
+        studio.make_voice(book_id, person, request.get_json().get("prompt"))
+        return "", 204
+
+    @app.post("/api/books/<book_id>/cast/voices")
+    def make_voices(book_id):
+        studio.make_voices(book_id)
+        return "", 204
 
     @app.patch("/api/books/<book_id>/chapters/<int:number>/speakers")
     def set_speaker(book_id, number):

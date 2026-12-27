@@ -38,6 +38,7 @@ QWEN_VOICES = {  # each imitates a clip in qwen_voices
     "qwen_leo": "American, young", "qwen_edmund": "British, refined", "qwen_victor": "deep, menacing",
     "qwen_walter": "American, elderly", "qwen_sam": "boy",
 }
+OWN = "own_"  # a voice made from a description: own_<book>_<number>, with its clip in the folder of the book
 ACCENTS = {"a": "American", "b": "British"}
 
 
@@ -46,7 +47,7 @@ class VoiceError(Exception):
 
 
 def kind(voice) -> str:
-    return "qwen" if voice in QWEN_VOICES else "kokoro"
+    return "qwen" if voice in QWEN_VOICES or voice.startswith(OWN) else "kokoro"
 
 
 def label(voice) -> str:
@@ -177,18 +178,25 @@ class Narrator:
     def speak(self, text, voice, speed) -> np.ndarray:
         return self.speak_many([(text, voice)], speed)[0]
 
+    def design(self, descriptions, take=0) -> list[np.ndarray]:
+        """Make a clip of a new voice for each description."""
+        return self._with_qwen(lambda qwen: qwen.design(descriptions, take))
+
     def rest(self):
         """Give back the memory Qwen takes on the graphics card."""
         self._qwen = None
 
     def _speak_qwen(self, pieces, speed, take):
+        return self._with_qwen(lambda qwen: qwen.speak_many(pieces, speed, take))
+
+    def _with_qwen(self, use):
         if self._device == "cpu":
             raise VoiceError("The Qwen voices need the graphics card. Choose it in Settings, or use Kokoro voices.")
         # As with Kokoro, the first request after starting ROCm can fail once.
         for last_try in (False, True):
             try:
                 self._qwen = self._qwen or self._make_qwen()
-                return self._qwen.speak_many(pieces, speed, take)
+                return use(self._qwen)
             except VoiceError:
                 raise
             except Exception as error:
@@ -217,6 +225,11 @@ def data_folder() -> Path:
     folder = base / "audiobook-maker"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def own_clip(voice) -> Path:
+    book, number = voice.removeprefix(OWN).split("_")
+    return data_folder() / "books" / book / "voices" / f"{number}.wav"
 
 
 def download(name, url, digest, folder="") -> Path:

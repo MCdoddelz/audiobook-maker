@@ -24,7 +24,7 @@ def engine(read, at_once=16):
         cuda=types.SimpleNamespace(empty_cache=lambda: None))
     made._model = types.SimpleNamespace(generate_voice_clone=lambda text, **_: (read(made, text), RATE))
     made._voice = lambda name: name
-    made._at_once = at_once
+    made._at_once, made._designer = at_once, None
     return made
 
 

@@ -33,6 +33,11 @@ def new_person(cast, name, gender, aliases=(), main=False, voice=None, storytell
     return person
 
 
+def own_voices(person) -> dict:
+    """The description of a voice for this person, and the voices made from it, oldest first."""
+    return person.get("own") or {"prompt": "", "voices": []}
+
+
 def suggest(book, previous=()):
     """Drop people who say nothing, choose the main characters, and give each a voice of their own."""
     lines = lines_by_speaker(book["chapters"])
@@ -46,7 +51,7 @@ def suggest(book, previous=()):
     for person in cast:
         before = chosen.get(_plain(person["name"]))
         if before:
-            person.update(main=before["main"], voice=before["voice"])
+            person.update(main=before["main"], voice=before["voice"], own=own_voices(before))
             continue
         person["main"] = person["storyteller"] or (
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
@@ -74,7 +79,8 @@ def change_all(book, wanted):
     used = {place[key] for place, key in places}
     for place, key in places:
         if kind(place[key]) != wanted:
-            gender = next(g for g in BEST if any(place[key] in v[g] for v in VOICES.values()))
+            gender = next((g for g in BEST if any(place[key] in v[g] for v in VOICES.values())), place.get("gender"))
+            gender = gender if gender in BEST else "female"  # a described voice of someone whose gender is unknown
             place[key] = _free(wanted, gender, used)
             used.add(place[key])
 

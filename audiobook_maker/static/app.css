@@ -140,6 +140,11 @@ progress::-moz-progress-bar { background: var(--accent); }
 #people div { min-width: 0; }
 #people input:not([type]) { width: 100%; min-height: 0; margin-left: -9px; padding: 1px 8px; background: none; border-color: transparent; font: 16px/1.5 var(--font-title); text-overflow: ellipsis; }
 #people input:not([type]):hover { border-color: var(--border); } #people input:not([type]):focus { border-color: var(--accent); }
+#people .own { display: block; padding: 4px 14px 14px; }
+#people .own textarea { display: block; width: 100%; resize: vertical; padding: 10px 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); font: 15px/1.6 var(--font-title); }
+#cast .own .row { padding: 10px 0; border: 0; }
+#people .own .row small { white-space: normal; }
+#people .own li { grid-template-columns: 110px 1fr 84px 130px; padding: 7px 0; }
 #people .minor input:not([type]) { color: var(--muted); }
 #people .standard .serif { font-size: 16px; color: var(--accent-strong); }
 #people select { width: 100%; }

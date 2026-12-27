@@ -1,0 +1,169 @@
+import numpy as np
+import pytest
+
+from audiobook_maker import qwen, voices
+from audiobook_maker.cast import change_all
+from audiobook_maker.describe import PASSAGE, PASSAGES, lines, passages
+from audiobook_maker.library import OWN_VOICES, Library
+from audiobook_maker.studio import Studio
+from audiobook_maker.web import create_app
+from test_qwen import engine, speech
+from test_web import Narrator, add, finish
+
+TEXT = "“Come closer, my dear girl,” croaked Old Marta.\n\n“No, I will stay here,” said Tom."
+
+
+class Designer(Narrator):
+    asked: list = []
+
+    def design(self, descriptions, take=0):
+        self.asked.append((descriptions, take))
+        return [np.full(2400, 0.1, dtype=np.float32) for _ in descriptions]
+
+
+class Ollama:
+    seen: list = []
+
+    def __init__(self, model):
+        pass
+
+    def check(self):
+        pass
+
+    def ask(self, instructions, text, shape):
+        self.seen.append(text)
+        return {"clues": "", "description": "An old woman\n with a creaky voice."}
+
+    def unload(self):
+        self.seen.append("unloaded")
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(Designer, "asked", [])
+    monkeypatch.setattr(Ollama, "seen", [])
+    library = Library()
+    library.change_settings({"output_folder": str(tmp_path / "out")})
+    client = create_app(library, Studio(library, Designer, Ollama)).test_client()
+    client.tmp, client.library = tmp_path, library
+    return client
+
+
+@pytest.fixture
+def book(web):
+    path = add(web)
+    web.patch(f"{path}/chapters", json={"include": False})
+    web.patch(f"{path}/chapters/1", json={"include": True, "text": TEXT})
+    for name, gender in (("Old Marta", "female"), ("Tom", "male")):
+        web.post(f"{path}/cast", json={"name": name, "gender": gender})
+    for quote, who in enumerate((1, 2)):
+        web.patch(f"{path}/chapters/1/speakers", json={"quote": quote, "who": who})
+    return path
+
+
+def run(web, path, body=None):
+    response = web.post(path, json=body or {})
+    assert response.status_code == 204, response.json
+    return finish(web)
+
+
+def person(web, book, number=1):
+    return web.get(book).json["cast"][number - 1]
+
+
+def test_describe_edit_make_and_use_a_voice(web, book):
+    assert run(web, f"{book}/cast/1/describe")["state"] == "done"
+    assert person(web, book)["own"]["prompt"] == "An old woman with a creaky voice."
+    assert "croaked Old Marta" in Ollama.seen[0] and "“Come closer, my dear girl,”" in Ollama.seen[0]
+    assert Ollama.seen[-1] == "unloaded" and Designer.asked == []
+
+    assert run(web, f"{book}/cast/1/voice", {"prompt": " A sly  witch. "})["state"] == "done"
+    assert run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})["state"] == "done"
+    assert Designer.asked == [(["A sly witch."], 0), (["A sly witch."], 1)]
+    before = person(web, book)
+    first, second = (made["voice"] for made in before["own"]["voices"])
+    assert before["voice"] not in (first, second)  # nothing changes until it is chosen
+    assert voices.own_clip(first).exists() and voices.kind(first) == "qwen"
+
+    assert web.post(f"{book}/sample", json={"voice": first, "who": 1}).data[:4] == b"RIFF"
+    assert Narrator.spoken[-1].startswith("“Come closer")
+    assert web.patch(f"{book}/cast/1", json={"voice": first, "main": True}).json["cast"][0]["voice"] == first
+    assert web.patch(f"{book}/cast/2", json={"voice": first}).status_code == 400
+    assert web.post(f"{book}/sample", json={"voice": "own_x_y"}).status_code == 400
+
+    assert run(web, f"{book}/make")["state"] == "done"
+    run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})
+    assert not web.get(book).json["changed"]
+    web.patch(f"{book}/cast/1", json={"voice": second})
+    assert web.get(book).json["changed"]
+
+
+def test_only_the_newest_voices_and_the_used_one_are_kept(web, book):
+    for number in range(OWN_VOICES + 2):
+        run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})
+        if number == 0:
+            web.patch(f"{book}/cast/1", json={"voice": person(web, book)["own"]["voices"][0]["voice"]})
+    made = person(web, book)["own"]["voices"]
+    assert [m["number"] for m in made] == [1, *range(3, OWN_VOICES + 3)]
+    folder = voices.own_clip(made[0]["voice"]).parent
+    assert {path.name for path in folder.iterdir()} == {voices.own_clip(m["voice"]).name for m in made}
+
+
+def test_all_main_characters_at_once(web, book):
+    run(web, f"{book}/cast/2/voice", {"prompt": "A shy boy."})
+    asked = len(Ollama.seen)
+    assert run(web, f"{book}/cast/voices")["state"] == "done"
+    assert len(Ollama.seen) == asked + 2  # one description, and unloading
+    assert Designer.asked[1:] == [(["An old woman with a creaky voice."], 0)]
+    for number in (1, 2):
+        one = person(web, book, number)
+        assert one["voice"] == one["own"]["voices"][-1]["voice"]
+    estimate = web.get(f"{book}/estimate").json
+    assert estimate["qwen_used"]
+    changed = web.post(f"{book}/voices", json={"kind": "kokoro"}).json["cast"]
+    assert [voices.kind(p["voice"]) for p in changed] == ["kokoro"] * 2 and changed[1]["voice"].split("_")[0][1] == "m"
+    assert changed[0]["own"]["voices"]  # still there to choose again
+
+
+def test_problems_are_explained(web, book):
+    assert "Describe" in web.post(f"{book}/cast/1/voice", json={"prompt": " "}).json["error"]
+    web.patch("/api/settings", json={"device": "cpu"})
+    assert "graphics card" in web.post(f"{book}/cast/1/voice", json={"prompt": "A witch."}).json["error"]
+
+
+def test_a_described_voice_of_unknown_gender_can_become_kokoro():
+    book = {"voice": "af_heart", "female": "af_sarah", "male": "am_puck",
+            "cast": [{"main": True, "voice": "own_a_b", "gender": "unknown"}]}
+    change_all(book, "kokoro")
+    assert voices.kind(book["cast"][0]["voice"]) == "kokoro"
+
+
+def test_the_model_sees_the_telling_passages():
+    dull = "\n\n".join(f"Tom went to room {n}." for n in range(100))
+    telling = "word " * 400 + "said Tom in a hoarse Irish voice. " + "word " * 400
+    book = {"chapters": [{"include": True, "text": f"{dull}\n\n{telling}\n\n“Hi,” said Tomson.\n\n{TEXT}", "speakers": [5, 1, 2]}]}
+    tom = {"id": 2, "name": "Tom", "aliases": ["the boy"], "gender": "male"}
+    found = passages(book, tom)
+    assert len(found) <= PASSAGES and all(len(text) <= PASSAGE for text in found)
+    assert any("hoarse Irish" in text for text in found) and not any("Tomson" in text for text in found)
+    assert found[0] == "Tom went to room 0."
+    assert lines(book, tom) == ["“No, I will stay here,”"]
+
+
+def test_the_engine_designs_and_makes_room_again():
+    made = engine(lambda _, texts: [speech(len(text) / 16) for text in texts])
+    loaded = []
+
+    def load(*_):
+        loaded.append(1)
+        made._model.generate_voice_design = lambda text, **_: ([speech(10) for _ in text], voices.SAMPLE_RATE)
+        return made._model
+    made._load, made._designer = load, None
+    clips = made.design(["A witch.", "A king."])
+    assert len(clips) == 2 and len(loaded) == 1
+    assert np.sqrt(np.mean(clips[0][np.abs(clips[0]) > 0.01] ** 2)) == pytest.approx(qwen.CLIP_LOUDNESS, rel=0.01)
+    made.speak_many([("One piece to hear.", "own_a_b")], 1)
+    assert made._designer
+    made.speak_many([("One piece to hear.", "own_a_b")] * 2, 1)
+    assert made._designer is None

@@ -9,16 +9,18 @@ import uuid
 from pathlib import Path
 
 from .book import Chapter, read_book
-from .cast import VOICES, change_all, free_voice, new_person, suggest, voice_of
+from .cast import VOICES, change_all, free_voice, new_person, own_voices, suggest, voice_of
+from .describe import LONGEST
 from .people import DEFAULT_MODEL
 from .pieces import plan, sentences
 from .pronounce import contains, plain_number, pronounce
 from .speech import NARRATOR, follow_edit, quotes
-from .voices import DEFAULT_VOICE, ENGLISH_VOICES, QWEN_VOICES, data_folder
+from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder, own_clip
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
 MEASURED_LIMIT = 20000  # units of effort
+OWN_VOICES = 6  # how many described voices to keep for a character
 
 
 class Invalid(Exception):
@@ -63,6 +65,10 @@ def _line(value):
     if not isinstance(value, str) or not value.strip():
         raise Invalid("This cannot be empty.")
     return re.sub(r"\s+", " ", value).strip()
+
+
+def _prompt(value):
+    return re.sub(r"\s+", " ", _text(value)).strip()[:LONGEST]
 
 
 def _text(value):
@@ -330,9 +336,36 @@ class Library:
 
     def change_person(self, book_id, number, changes) -> dict:
         def change(book):
-            person = self.person(book, number)
-            _apply(person, changes, PERSON_FIELDS)
+            person, rest = self.person(book, number), dict(changes)
+            own = own_voices(person)
+            if "prompt" in rest:
+                person["own"] = {**own, "prompt": _prompt(rest.pop("prompt"))}
+            if str(rest.get("voice")).startswith(OWN):
+                if rest["voice"] not in [made["voice"] for made in own["voices"]]:
+                    raise Invalid("That voice no longer exists. Make it again.")
+                person["voice"] = rest.pop("voice")
+            if rest:
+                _apply(person, rest, PERSON_FIELDS)
         return self._change(book_id, change)
+
+    def new_voice(self, book_id, number, prompt: str, save) -> str:
+        """Keep a voice that was made from a description. save(path) stores its clip."""
+        voice = f"{OWN}{book_id}_{uuid.uuid4().hex[:12]}"
+        own_clip(voice).parent.mkdir(exist_ok=True)
+        save(own_clip(voice))
+
+        def change(book):
+            person = self.person(book, number)
+            own = own_voices(person)
+            made = [*own["voices"], {"voice": voice, "prompt": prompt, "number": own.get("made", 0) + 1}]
+            used = {person["voice"], *(m["voice"] for m in made[-OWN_VOICES:])}
+            for old in made:
+                if old["voice"] not in used:
+                    own_clip(old["voice"]).unlink(missing_ok=True)
+            person["own"] = {"prompt": prompt, "made": own.get("made", 0) + 1,
+                             "voices": [m for m in made if m["voice"] in used]}
+        self._change(book_id, change)
+        return voice
 
     def remove_person(self, book_id, number, into=None) -> dict:
         """Remove a character, or join them with another one, who then says their lines."""

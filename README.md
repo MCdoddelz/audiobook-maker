@@ -62,6 +62,17 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 - While it works, the app shows whether it uses the graphics card or the CPU.
 - Without Ollama, you can add characters yourself and click their lines.
 
+### Your own voices
+
+Choose **Describe a voice…** in a character's voice menu to make a new voice for them.
+
+1. Ollama reads what the book says about the character and writes a description, such as "An old woman with a creaky voice". Change it as you like, or write your own.
+2. **Make voice** lets Qwen make a voice from the description, and then plays a line of that character. Every try is a little different, and the last six are kept.
+3. **Use this voice** gives it to the character. Nothing changes before that.
+
+**Change all voices → Main characters to their own voices** does this for all main characters at once.
+This needs the graphics card, and another 4.5 GB downloaded the first time.
+
 Expect some mistakes: in tests on novels, between one line in ten and one in five went to the wrong person, mostly in long dialogues without "she said". Finding the speakers needs the
 graphics card version of the app.
 
