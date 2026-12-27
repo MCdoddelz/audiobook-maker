@@ -47,5 +47,8 @@ def read_book(path: Path, name: str = "", progress=lambda done, total: None) -> 
         return read_pdf(path, name, progress)
     if start.startswith(b"PK"):
         from .epub import read_epub
-        return read_epub(path)
+        try:
+            return read_epub(path)
+        except RecursionError:
+            raise BookError("The EPUB is damaged: its text is nested too deep.") from None
     raise BookError(f"{path} is not an EPUB or PDF file.")

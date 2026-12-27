@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .voices import OWN, SAMPLE_RATE, VoiceError, best_card, checked, own_clip, say
+from .voices import OWN, SAMPLE_RATE, TEST_SENTENCE, UNREADABLE, VoiceError, best_card, checked, own_clip, say, usable
 
 MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 REVISION = "fd4b254389122332181a7c3db7f27e918eec64e3"
@@ -164,7 +164,10 @@ class QwenEngine:
         if len(pieces) > 1 and self._designer is not None:  # a book needs the memory
             self._designer = None
             self._torch.cuda.empty_cache()
-        return [checked(_change_speed(sound, speed)) for sound in self._careful(self._clone, pieces, take)]
+        sounds = self._careful(self._clone, pieces, take)
+        if not any(map(usable, sounds)):  # is it the text or the voice?
+            checked(self._careful(self._clone, [(TEST_SENTENCE, pieces[0][1])], take)[0])
+        return [checked(_change_speed(sound, speed)) if usable(sound) else UNREADABLE for sound in sounds]
 
     def design(self, descriptions, take=0) -> list[np.ndarray]:
         """Make a clip of a new voice for each description."""

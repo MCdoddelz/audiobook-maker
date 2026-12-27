@@ -216,15 +216,32 @@ addEventListener("beforeunload", (event) => { if (pending) { flush(); event.prev
 
 const chapterPath = (number) => `/books/${book.id}/chapters/${number}`;
 const change = attempt(async (method, path, body) => {
+  const { id } = book;
   await flush();
-  book = await api(method, path, body);
-  drawBook();
+  showAgain(id, await api(method, path, body));
 });
+
+// Draw the book with its changes, unless another page was opened in the meantime.
+function showAgain(id, changed) {
+  if (!book || book.id !== id) return false;
+  book = changed;
+  drawBook();
+  return true;
+}
 
 // One book
 
-const openBook = attempt(async (id) => {
-  book = await api("GET", `/books/${id}`);
+async function openBook(id) {
+  let opened;
+  try {
+    opened = await api("GET", `/books/${encodeURIComponent(id || "-")}`);
+  } catch (error) {
+    location.replace("#/");  // removed, or a wrong address
+    throw error;
+  }
+  if (location.hash.split("/")[2] !== id) return;  // another page was opened in the meantime
+  book = opened;
+  $("book").hidden = false;
   describing = null;
   current = Math.max(0, book.chapters.findIndex((c) => c.include));
   $("saved").textContent = "";
@@ -235,7 +252,7 @@ const openBook = attempt(async (id) => {
   drawBook();
   loadPlayer();
   await openChapter(current);
-});
+}
 
 function drawBook() {
   fill($("voice"), voiceMenu("", book.own_voices), book.voice);
@@ -476,10 +493,10 @@ async function begin(path, body = {}) {
   await flush();
   await api("POST", path, body);
   job = (await api("GET", "/state")).job;
-  drawBook();
+  if (book) drawBook();
 }
 
-const reloadBook = async () => { book = await api("GET", `/books/${book.id}`); drawBook(); };
+const reloadBook = async () => { const { id } = book; showAgain(id, await api("GET", `/books/${id}`)); };
 
 // A voice of your own, to rename, listen to, use, mark as favorite or delete.
 function voiceRow(v, listen, use, reload) {
@@ -617,8 +634,7 @@ const readAgain = attempt(async () => {
   const start = speakersShown ? listenFrom : count($("text").value.slice(0, $("text").selectionStart));
   await play($("again"), null, () => api("POST", `/books/${book.id}/again`, { chapter: current, start }));
   $("again").textContent = "Read again";
-  book = await api("GET", `/books/${book.id}`);
-  drawFacts();
+  await reloadBook();
 });
 
 // Removing or joining characters also changes who says the lines of the open chapter.
@@ -659,8 +675,7 @@ function chooseSpeaker(quote, number, start) {
     const scroll = $("reader").scrollTop;
     drawReader();
     $("reader").scrollTop = scroll;
-    book = await api("GET", `/books/${book.id}`);
-    drawBook();
+    await reloadBook();
   });
   const options = [...book.cast.map((p) => [p.id, p.name]), [0, "Not speech, read by the narrator"], [null, "Unknown"]];
   $("who").replaceChildren(...options.map(([who, name]) =>
@@ -676,7 +691,7 @@ const findCast = attempt(async () => {
   await flush();
   await api("POST", `/books/${book.id}/cast/find`);
   job = (await api("GET", "/state")).job;
-  drawBook();
+  if (book) drawBook();
 });
 
 const addPerson = attempt(async () => {
@@ -752,8 +767,8 @@ async function poll() {
     if (ended && before.id === job.id && job.state === "failed") complain(new Error(job.kind !== "audiobook" ? job.error : `The audiobook could not be made: ${job.error}`));
     if (ended && book && (book.id === before.book || book.id === job.book)) {
       await flush();
-      book = await api("GET", `/books/${book.id}`);
-      drawBook();
+      const { id } = book;
+      if (!showAgain(id, await api("GET", `/books/${id}`))) throw new Error("Another page was opened.");
       if (book.problem && job.state === "done") complain(new Error(book.problem));
       if (before.kind === "audiobook") loadPlayer();
       else if (before.kind === "cast") await openChapter(current);
@@ -821,15 +836,17 @@ async function route() {
   await flush();
   stopSample();
   $("audio").pause();
+  if ($("ask").open) $("ask").close("no");
+  if ($("who").matches(":popover-open")) $("who").hidePopover();
   book = null;
   const [, page, id] = location.hash.split("/");
   const name = ["book", "voices", "settings"].includes(page) ? page : "books";
-  for (const main of document.querySelectorAll("main")) main.hidden = main.id !== name;
+  for (const main of document.querySelectorAll("main")) main.hidden = main.id !== name || name === "book";  // a book is shown once it is loaded
   for (const tab of document.querySelectorAll(".tabs a")) tab.classList.toggle("on", tab.dataset.tab === (name === "book" ? "books" : name));
   scrollTo(0, 0);
   part = "text";
   speakersShown = false;
-  if (name === "book") await openBook(id);
+  if (name === "book") await attempt(openBook)(id);
   else if (name === "settings") await showSettings();
   else if (name === "voices") await showVoices();
   else await showBooks();
@@ -838,6 +855,10 @@ async function route() {
 async function start() {
   voices = await api("GET", "/voices");
 
+  // While a book is opened or left, there is nothing to change yet.
+  for (const kind of ["click", "input", "change"]) {
+    $("book").addEventListener(kind, (event) => { if (!book) event.stopImmediatePropagation(); }, true);
+  }
   $("add").onclick = () => $("file").click();
   $("file").onchange = () => { addBooks([...$("file").files]); $("file").value = ""; };
   $("voice").onchange = () => change("PATCH", `/books/${book.id}`, { voice: $("voice").value });
@@ -868,7 +889,7 @@ async function start() {
     await flush();
     await (queue.includes(book.id) ? api("DELETE", `/queue/${book.id}`) : api("POST", `/books/${book.id}/make`));
     ({ job, queue } = await api("GET", "/state"));
-    drawBook();
+    if (book) drawBook();
   };
   $("queue-start").onclick = attempt(async () => { await api("POST", "/queue/start"); await showBooks(); });
   $("add-word").onclick = addWord;

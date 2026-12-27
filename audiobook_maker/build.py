@@ -201,4 +201,6 @@ def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: 
 
 
 def safe_name(title: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title)).strip(" .")[:80] or "Audiobook"
+    name = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title)).strip(" .")[:80]
+    # Linux allows 255 bytes, and some letters and emoji take four.
+    return name.encode()[:200].decode(errors="ignore").strip(" .") or "Audiobook"

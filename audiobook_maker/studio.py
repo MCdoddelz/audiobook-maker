@@ -180,16 +180,23 @@ class Studio:
                 self._narrator = None
         _free_memory()
         book_id = self.job["book"]
-        if self.job["kind"] == "audiobook":
-            if end["state"] == "stopped":
-                self._library.give_up(book_id)
-            elif end["state"] == "failed":
-                self._library.problem(book_id, end["error"])
-            elif end["state"] == "paused" and (waiting := self._library.queue()):
-                self._library.set_queue([book_id, *waiting])
+        try:
+            self._remember_end(book_id, **end)
+        except (Invalid, OSError):  # the book was removed in the meantime, or the disk is full
+            pass
         self.job.update(end)
         if self._queue_on:
             self._next()
+
+    def _remember_end(self, book_id, state, error=None):
+        if self.job["kind"] != "audiobook":
+            return
+        if state == "stopped":
+            self._library.give_up(book_id)
+        elif state == "failed":
+            self._library.problem(book_id, error)
+        elif state == "paused" and (waiting := self._library.queue()):
+            self._library.set_queue([book_id, *waiting])
 
     def _progress(self, state):
         """Return a function that reports progress and the time left, and stops the job when asked to."""
@@ -234,7 +241,7 @@ class Studio:
                 self._library.set_queue(waiting)
                 self._begin(*ready)
             elif self.job["book"] == book_id and self.job["kind"] == "audiobook":
-                raise Invalid("The app is already making this audiobook.")
+                return  # pressed twice
             else:
                 self._library.set_queue([*waiting, book_id])
 
@@ -265,7 +272,8 @@ class Studio:
                 try:
                     self._begin(*self._prepare(waiting[0]))
                 except Invalid as error:
-                    self._library.problem(waiting[0], str(error))
+                    if waiting[0] in self._library.ids():  # it may just have been removed
+                        self._library.problem(waiting[0], str(error))
 
     def _make(self, book_id, book, chapters, plans):
         job, settings = self.job, self._library.settings()

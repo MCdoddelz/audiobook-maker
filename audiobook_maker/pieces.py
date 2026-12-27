@@ -45,7 +45,7 @@ def split(paragraphs: list[str], limit=MAX_CHARS) -> list[tuple[str, float]]:
     """Return (text, seconds of silence after it) for each piece."""
     pieces = []
     for paragraph in paragraphs:
-        if not re.search(r"\w", paragraph):  # a line of asterisks between scenes
+        if not re.search(r"[^\W_]", paragraph):  # a line of asterisks between scenes
             if pieces:
                 pieces[-1] = (pieces[-1][0], PARAGRAPH_PAUSE * 2)
             continue
@@ -57,7 +57,7 @@ def split(paragraphs: list[str], limit=MAX_CHARS) -> list[tuple[str, float]]:
             else:
                 current = f"{current} {part}".strip()
         group.append(current)
-        group = [g for g in group if re.search(r"\w", g)]
+        group = [g for g in group if re.search(r"[^\W_]", g)]
         pieces += [(g, SENTENCE_PAUSE) for g in group[:-1]] + [(group[-1], PARAGRAPH_PAUSE)]
     return pieces
 
@@ -79,11 +79,11 @@ def plan(text: str, narrator: str, speech=(), voices=()) -> list[tuple[str, str,
 
         joined = []
         for words, voice in parts:
-            if joined and (joined[-1][1] == voice or not re.search(r"\w", words)):
+            if joined and (joined[-1][1] == voice or not re.search(r"[^\W_]", words)):
                 joined[-1] = (joined[-1][0] + words, joined[-1][1])
             elif words.strip():
                 joined.append((words, voice))
-        if len(joined) > 1 and not re.search(r"\w", joined[0][0]):
+        if len(joined) > 1 and not re.search(r"[^\W_]", joined[0][0]):
             joined[:2] = [(joined[0][0] + joined[1][0], joined[1][1])]
 
         pieces = [(words, voice, pause) for part, voice in joined

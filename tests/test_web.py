@@ -87,7 +87,7 @@ def test_stop_and_busy(web, monkeypatch):
     monkeypatch.setattr(Narrator, "delay", 0.2)
     book = add(web)
     web.post(f"{book}/make")
-    assert web.post(f"{book}/make").status_code == 400
+    assert web.post(f"{book}/make").status_code == 204  # pressed twice
     assert web.delete(book).status_code == 400
     web.post("/api/stop")
     assert finish(web)["state"] == "stopped"

@@ -68,9 +68,17 @@ def say(message):
     print(message, file=sys.stderr, flush=True)
 
 
+UNREADABLE = np.zeros(SAMPLE_RATE // 4, dtype=np.float32)  # takes the place of text without a sound
+TEST_SENTENCE = "The voice is ready."
+
+
+def usable(audio) -> bool:
+    return bool(audio.size and np.isfinite(audio).all() and np.abs(audio).max() >= 1e-3)
+
+
 def checked(audio) -> np.ndarray:
     audio = np.asarray(audio, dtype=np.float32).ravel()
-    if audio.size == 0 or not np.isfinite(audio).all() or np.abs(audio).max() < 1e-3:
+    if not usable(audio):
         raise VoiceError("the engine returned silence or damaged audio")
     return audio
 
@@ -141,10 +149,12 @@ def _twice(engine, text, voice, speed):
 
 
 def warm_up(engine):
-    _twice(engine, "The voice is ready.", DEFAULT_VOICE, 1.0)
+    _twice(engine, TEST_SENTENCE, DEFAULT_VOICE, 1.0)
 
 
 def reason(error) -> str:
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror + (f": {error.filename}" if error.filename else "")
     text = str(error).strip()
     return text.splitlines()[0] if text else type(error).__name__
 
@@ -210,13 +220,23 @@ class Narrator:
                     raise VoiceError(f"The Qwen voices could not be used: {reason(error)}") from error
 
     def _speak_kokoro(self, text, voice, speed) -> np.ndarray:
-        if not self._on_gpu:
-            return self.engine.speak(text, voice, speed)
         try:
             return _twice(self.engine, text, voice, speed)
         except Exception as error:
+            if self._works():  # so the text is the problem, such as a sign without a sound
+                say(f"Left out, because it cannot be read aloud: {text[:80]}")
+                return UNREADABLE
+            if not self._on_gpu:
+                raise
             self._fall_back(error)
-            return self.engine.speak(text, voice, speed)
+            return self._speak_kokoro(text, voice, speed)
+
+    def _works(self) -> bool:
+        try:
+            warm_up(self.engine)
+            return True
+        except Exception:
+            return False
 
     def _fall_back(self, error):
         if self._device == "gpu":
