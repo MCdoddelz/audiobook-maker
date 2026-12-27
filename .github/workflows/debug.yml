@@ -6,20 +6,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -q -e .
       - shell: powershell
         run: |
-          $py = "python"
-          & $py dbg/x.py plain; "exit $LASTEXITCODE"
-          & $py dbg/x.py thread; "exit $LASTEXITCODE"
-          & $py dbg/x.py onnx; "exit $LASTEXITCODE"
-          $n = "$env:RUNNER_TEMP\S$([char]0xF8)ren"
-          New-Item -ItemType Directory -Force "$n\T" | Out-Null
-          $env:LOCALAPPDATA = $n
-          & $py dbg/x.py plain-local; "exit $LASTEXITCODE"
-          $env:TEMP = $env:TMP = "$n\T"
-          & $py dbg/x.py plain-temp; "exit $LASTEXITCODE"
-          & $py dbg/x.py onnx-temp; "exit $LASTEXITCODE"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren"
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\T" | Out-Null
+          $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
+          Get-Content -Raw windows-setup.ps1 | iex
+          $ErrorActionPreference = "Continue"
+          $py = "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\python.exe"
+          "START"
+          foreach ($m in "plain","thread","onnx","torch","onnx-torch") { & $py dbg/x.py $m; "exit $LASTEXITCODE" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($m in "path-plain","path-torch") { & $py dbg/x.py $m; "exit $LASTEXITCODE" }
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\Audiobook Maker" -Include msvcp140*.dll,vcruntime140*.dll,*omp*.dll | % { "$($_.FullName.Substring(60)) $($_.VersionInfo.FileVersion)" }
           exit 0

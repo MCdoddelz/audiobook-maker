@@ -11,6 +11,8 @@ d=Path(tempfile.mkdtemp()); p=d/"upload"; p.write_bytes(pdf)
 print(mode, ascii(str(p)))
 if "onnx" in mode:
     from audiobook_maker.voices import CpuEngine; e=CpuEngine(); e.speak("Hello there.","af_heart",1.0)
+if "torch" in mode: import torch
+if "tess1" in mode: import tesserocr
 def go():
     from audiobook_maker.book import read_book
     b=read_book(p,"Scan"); print("OK",ascii(b.chapters[0].paragraphs))
