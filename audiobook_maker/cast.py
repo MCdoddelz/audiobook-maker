@@ -38,8 +38,10 @@ def own_voices(person) -> dict:
     return person.get("own") or {"prompt": "", "voices": []}
 
 
-def suggest(book, wanted, previous=()) -> list[int]:
+def suggest(book, wanted, previous=(), series=()) -> list[int]:
     """Drop people who say nothing, choose the main characters, and give each another voice of the wanted kind.
+
+    People who were in previous, or in another book of the series, keep the voice they had there.
 
     Returns the ids of the main characters whose voice was not chosen before.
     """
@@ -49,13 +51,17 @@ def suggest(book, wanted, previous=()) -> list[int]:
     chapters = Counter(who for c in talking for who in {w for w in c["speakers"] if w})
     cast = sorted((p for p in book["cast"] if lines[p["id"]]), key=lambda p: -lines[p["id"]])
     used = {book["voice"], book["female"], book["male"]}
-    chosen = {_plain(p["name"]): p for p in previous}
-    kept = [chosen[_plain(p["name"])] for p in cast if _plain(p["name"]) in chosen]
+    chosen = {plain(p["name"]): p for p in previous}
+    kept = [chosen[plain(p["name"])] for p in cast if plain(p["name"]) in chosen]
     used |= {p["voice"] for p in kept if p["main"]}
+    known = copy_voices([p for p in cast if plain(p["name"]) not in chosen], series)
+    used |= {p["voice"] for p in cast if p["id"] in known}
     for person in cast:
-        before = chosen.get(_plain(person["name"]))
+        before = chosen.get(plain(person["name"]))
         if before:
             person.update(main=before["main"], voice=before["voice"], own=own_voices(before))
+            continue
+        if person["id"] in known:
             continue
         person["main"] = person["storyteller"] or (
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
@@ -66,6 +72,30 @@ def suggest(book, wanted, previous=()) -> list[int]:
             new.append(person["id"])
     book["cast"] = cast
     return new
+
+
+def copy_voices(cast, series: list[list[dict]]) -> set[int]:
+    """Give people the voice they have in another book of the series, the nearest book first.
+
+    Only main characters have a voice to copy. Returns the ids of the people who were recognized.
+    """
+    found = set()
+    for people in series:
+        people = [p for p in people if p["main"] and p["voice"]]
+        for same in (lambda a, b: plain(a["name"]) == plain(b["name"]), lambda a, b: _names(a) & _names(b)):
+            for person in cast:
+                if person["id"] in found or person["storyteller"]:
+                    continue
+                fits = [p for p in people if same(person, p) and {person["gender"], p["gender"]} != {"female", "male"}]
+                if len(fits) == 1:  # with two, it is not clear who it is
+                    people.remove(fits[0])
+                    person.update(main=True, voice=fits[0]["voice"], own=own_voices(fits[0]))
+                    found.add(person["id"])
+    return found
+
+
+def _names(person) -> set[str]:
+    return {plain(name) for name in (person["name"], *person["aliases"])}
 
 
 def free_voice(gender, used, wanted) -> str | None:
@@ -110,5 +140,5 @@ def voice_of(book, who) -> str:
     return book.get(person["gender"]) or book["voice"]
 
 
-def _plain(name) -> str:
+def plain(name) -> str:
     return re.sub(r"\s+", " ", name).strip().lower()

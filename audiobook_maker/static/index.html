@@ -18,13 +18,13 @@
   <div class="bar">
     <h2>Books</h2>
     <button class="primary" id="add">Add book</button>
-    <input type="file" id="file" accept=".epub,.pdf,application/epub+zip,application/pdf" multiple hidden>
+    <input type="file" id="file" accept=".epub,.pdf,.mobi,.azw3,.azw,.prc,application/epub+zip,application/pdf" multiple hidden>
   </div>
-  <div id="queue" class="panel job" hidden><div class="row"><span id="queue-text"></span><button id="queue-start">Start</button></div></div>
+  <div id="queue" class="panel job" hidden><div class="row"><span id="queue-text"></span><label class="check off"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="queue-start">Start</button></div></div>
   <ul id="list" class="list"></ul>
   <div id="empty" class="empty" hidden>
     <p class="serif">No books yet</p>
-    <p class="muted">Add an EPUB or PDF file, or drop one anywhere on this page.</p>
+    <p class="muted">Add an EPUB, PDF, MOBI or AZW3 file, or drop one anywhere on this page.</p>
   </div>
 </main>
 
@@ -45,7 +45,7 @@
   </section>
 
   <section id="job" class="panel job" hidden>
-    <div class="row"><span id="job-text"></span><button id="pause">Pause</button><button id="stop">Stop</button></div>
+    <div class="row"><span id="job-text"></span><label class="check off"><input type="checkbox"><span>Turn off the computer afterwards</span></label><button id="pause">Pause</button><button id="stop">Stop</button></div>
     <progress id="job-bar" max="1"></progress>
   </section>
 
@@ -58,7 +58,7 @@
     <audio id="audio" preload="metadata"></audio>
   </section>
 
-  <nav class="tabs parts"><button data-part="text">Text</button><button data-part="cast">Characters</button><button data-part="words">Pronunciation</button><button data-part="mistakes" id="mistakes-tab"></button></nav>
+  <nav class="tabs parts"><button data-part="text">Text</button><button data-part="cast">Characters</button><button data-part="words">Pronunciation</button><button data-part="details">Details</button><button data-part="mistakes" id="mistakes-tab"></button></nav>
 
   <section id="cast" class="panel" hidden>
     <div class="row">
@@ -68,6 +68,7 @@
         <option value="fit">Main characters to the best fitting Qwen voices</option>
         <option value="qwen">All to Qwen (more natural)</option>
         <option value="kokoro">All to Kokoro (faster)</option>
+        <option value="series">The same as in the rest of the series</option>
         <option value="own">Main characters to their own voices</option>
       </select>
       <button id="add-person">Add character</button>
@@ -82,6 +83,23 @@
       <button id="add-word">Add word</button>
     </div>
     <ul id="word-list"></ul>
+  </section>
+
+  <section id="details" class="panel details" hidden>
+    <div class="picture">
+      <img id="big-cover" alt="Cover" hidden>
+      <div id="no-cover" class="muted">No cover</div>
+      <button id="change-cover">Change cover</button>
+      <button id="original-cover" class="quiet">Use original cover</button>
+      <input type="file" id="cover-file" accept="image/*" hidden>
+    </div>
+    <div class="fields">
+      <label><span>Series<small>Books of the same series share the voices of their characters.</small></span><input id="series" list="all-series" spellcheck="false" placeholder="None"></label>
+      <datalist id="all-series"></datalist>
+      <label><span>Number in the series</span><input id="number" spellcheck="false" inputmode="decimal"></label>
+      <label><span>Narrator<small>The name that your audiobook player shows.</small></span><input id="narrator" spellcheck="false" placeholder="None"></label>
+      <div id="same-series" hidden><p class="muted"></p><button id="series-voices">Use their voices</button></div>
+    </div>
   </section>
 
   <section id="mistakes" class="panel listed" hidden>
@@ -104,7 +122,14 @@
         <button id="view" title="See who says each line, and change it">Show speakers</button>
         <button id="listen" title="Reads the text you have selected, or from where the cursor is">Listen</button>
         <button id="again" title="Reads the sentences at the cursor in a new way, for the next time you make the audiobook">Read again</button>
-        <button id="restore">Restore original</button>
+        <select id="more" aria-label="More for this chapter">
+          <option value="" hidden>More</option>
+          <option value="split" title="Starts a new chapter at the paragraph with the cursor">Split at the cursor</option>
+          <option value="join">Join with next chapter</option>
+          <option value="up">Move up</option>
+          <option value="down">Move down</option>
+          <option value="restore">Restore original text</option>
+        </select>
       </div>
       <textarea id="text" aria-label="Chapter text" lang="en"></textarea>
       <div id="reader" lang="en" hidden></div>
@@ -138,11 +163,18 @@
     <label><span>Check for mistakes<small>Listens to the speech, reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong. Takes longer, and downloads 1.6 GB the first time.</small></span><input type="checkbox" name="check"></label>
     <label><span>Also save one MP3 per chapter</span><input type="checkbox" name="mp3"></label>
     <label><span>Keep speech for quick changes<small>After an edit, only the changed sentences are read again. Uses about 170 MB per hour of audio.</small></span><input type="checkbox" name="keep_speech"></label>
+    <label><span>Message when an audiobook is ready<small>Shown by your browser, also when you are in another window. Keep this page open in a tab.</small></span><input type="checkbox" name="notify"></label>
   </form>
+  <h2 class="next">Backup</h2>
+  <div class="panel settings">
+    <div class="line"><span>Save a backup<small>One file with your books, changes, characters, own voices, pronunciation and settings. Finished audiobooks are not in it.</small></span><a class="button" id="backup" href="/api/backup" download>Save backup</a></div>
+    <div class="line"><span>Restore a backup<small>Adds what is missing. Nothing that is already here is changed.</small></span><button id="restore-backup">Choose file</button><input type="file" id="backup-file" accept=".zip,application/zip" hidden></div>
+  </div>
 </main>
 
 <div id="who" popover></div>
 <dialog id="ask"><p id="ask-text"></p><label id="ask-extra" class="check" hidden><input type="checkbox"><span></span></label><div class="row end"><button value="no">Cancel</button><button value="yes" class="danger"></button></div></dialog>
+<div id="countdown" role="alert" hidden><span></span><button class="primary">Keep it on</button></div>
 <div id="toast" role="alert" hidden></div>
 <div id="drop" hidden><p class="serif">Drop to add the book</p></div>
 </body>

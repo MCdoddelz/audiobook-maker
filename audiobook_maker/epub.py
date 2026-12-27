@@ -8,7 +8,7 @@ from urllib.parse import unquote, urldefrag
 
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
-from .book import Book, BookError, Chapter, clean
+from .book import NUMBER, Book, BookError, Chapter, clean
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
@@ -17,14 +17,20 @@ BLOCKS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "s
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 # Fonts are often scrambled in books that are otherwise open; that is not copy protection.
 FONT_SCRAMBLING = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"}
-def read_epub(path) -> Book:
+
+
+def read_epub(path, name: str = "") -> Book:
     try:
         archive = zipfile.ZipFile(path)
     except zipfile.BadZipFile:
         raise BookError(f"{path} is not a valid EPUB file.") from None
     with archive:
+        if "backup.json" in archive.namelist():
+            raise BookError("This is a backup, not a book. Restore it at the bottom of Settings.")
+        if "META-INF/container.xml" not in archive.namelist():
+            raise BookError(f"{path} is not a valid EPUB file.")
         try:
-            return _read(archive, Path(path).stem)
+            return _read(archive, name or Path(path).stem)
         except KeyError as error:
             raise BookError(f"The EPUB is damaged: {error}") from None
 
@@ -59,7 +65,23 @@ def _read(archive, fallback_title) -> Book:
         raise BookError("No readable text was found. The book may consist of scanned images.")
     return Book(_text(opf.find("title")) or fallback_title,
                 _text(opf.find("creator")) or "Unknown author",
-                chapters, _cover(archive, opf, items, names))
+                chapters, _cover(archive, opf, items, names), *_series(opf))
+
+
+def _series(opf) -> tuple[str, str]:
+    """The series and the number of the book in it, the way Calibre and the way EPUB 3 writes them."""
+    def content(name):
+        meta = opf.find("meta", attrs={"name": name})
+        return clean(meta.get("content") or "") if meta else ""
+
+    series, number = content("calibre:series"), content("calibre:series_index")
+    for meta in opf.find_all("meta", attrs={"property": "belongs-to-collection"}) if not series else ():
+        about = {more.get("property"): _text(more) for more in opf.find_all("meta", attrs={"refines": f"#{meta.get('id')}"})}
+        if about.get("collection-type", "series") == "series":
+            series, number = _text(meta), about.get("group-position", "")
+            break
+    number = re.sub(r"\.0+$", "", number)
+    return series, number if series and re.fullmatch(NUMBER, number) else ""
 
 
 def _check_protection(archive):

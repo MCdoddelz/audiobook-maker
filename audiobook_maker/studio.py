@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -33,10 +34,22 @@ AGAIN = 2  # how often a Qwen piece with a mistake is read again
 WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers",
            "describing", "designing", "fitting")
 VOICES_AT_ONCE = 4
+TIME_TO_CANCEL = 60  # seconds before the computer turns off
 
 
 class _Stopped(Exception):
     pass
+
+
+def turn_off():
+    """Turn off the computer."""
+    try:
+        done = subprocess.run(["systemctl", "poweroff", "--no-ask-password"], capture_output=True, text=True, timeout=30)
+        problem = done.stderr.strip() if done.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as error:
+        problem = str(error)
+    if problem:
+        raise Invalid(f"The computer could not be turned off: {problem}")
 
 
 def fingerprint(book: dict) -> str:
@@ -51,6 +64,9 @@ def fingerprint(book: dict) -> str:
         chapters.append(words)
     if book.get("takes"):
         chapters.append(book["takes"])
+    details = [book["series"], book["number"], book["narrator"], book.get("own_cover")]
+    if any(details):
+        chapters.append(details)
     content = [book["title"], book["author"], book["voice"], book["speed"], chapters]
     return hashlib.sha256(json.dumps(content).encode()).hexdigest()
 
@@ -75,7 +91,7 @@ class _Timed:
 
 
 class Studio:
-    def __init__(self, library: Library, narrator=Narrator, ollama=Ollama, speakers=SpeakerModel, listener=Listener):
+    def __init__(self, library: Library, narrator=Narrator, ollama=Ollama, speakers=SpeakerModel, listener=Listener, off=turn_off):
         self._library, self._make_narrator = library, narrator
         self._make_ollama, self._make_speakers, self._make_listener = ollama, speakers, listener
         self._narrator, self._device = None, None
@@ -84,6 +100,9 @@ class Studio:
         self._job_lock = threading.Lock()
         self._stop = threading.Event()
         self._give_up = False  # whether stopping also throws away what was read
+        self.ended: list[dict] = []  # the last audiobooks that were finished or failed, for the messages
+        self._turn_off = off
+        self._off, self._off_timer, self._off_at, self._off_problem = False, None, None, None
         self.job: dict | None = None
 
     # The voice engine
@@ -142,6 +161,7 @@ class Studio:
             raise Invalid("The app is still working on another task. Wait for it, or stop it first.")
         self._stop.clear()
         self._give_up = False
+        self._stop_countdown()
         self._jobs += 1
         self.job = {"id": self._jobs, "book": book_id, "kind": kind, "state": "starting", "done": 0, "total": 0,
                     "chapter": chapter, "seconds_left": None, "error": None, "device": None, "qwen": False, "before": 0}
@@ -184,9 +204,60 @@ class Studio:
             self._remember_end(book_id, **end)
         except (Invalid, OSError):  # the book was removed in the meantime, or the disk is full
             pass
+        self._tell(book_id, **end)
         self.job.update(end)
         if self._queue_on:
             self._next()
+        self._perhaps_turn_off(end["state"])
+
+    def _tell(self, book_id, state, error=None):
+        if self.job["kind"] == "audiobook" and state in ("done", "failed"):
+            try:
+                title = self._library.get(book_id)["title"]
+            except Invalid:
+                return
+            self.ended = [*self.ended[-19:], {"id": self.job["id"], "book": book_id, "title": title, "error": error}]
+
+    # Turning off the computer when everything is made. This is asked for each time, and never remembered.
+
+    def turn_off_after(self, wanted: bool):
+        if wanted and not self.busy() and not self._library.queue():
+            raise Invalid("Nothing is being made now.")
+        self._off, self._off_problem = wanted, None
+        if not wanted:
+            self._stop_countdown()
+
+    def power(self) -> dict:
+        seconds = None if self._off_at is None else max(0, round(self._off_at - time.monotonic()))
+        return {"on": self._off, "seconds": seconds, "problem": self._off_problem}
+
+    def _perhaps_turn_off(self, state):
+        with self._job_lock:
+            if not self._off or self.busy() or state == "done" and self._library.queue():
+                return
+            if state in ("paused", "stopped"):  # somebody is at the computer
+                self._off = False
+                return
+            self._stop_countdown()
+            self._off_at = time.monotonic() + TIME_TO_CANCEL
+            self._off_timer = threading.Timer(TIME_TO_CANCEL, self._turn_off_now)
+            self._off_timer.daemon = True
+            self._off_timer.start()
+
+    def _stop_countdown(self):
+        if self._off_timer:
+            self._off_timer.cancel()
+        self._off_timer, self._off_at = None, None
+
+    def _turn_off_now(self):
+        with self._job_lock:
+            if not self._off or self.busy() or self._off_timer is not threading.current_thread():
+                return
+            self._off, self._off_timer, self._off_at = False, None, None
+        try:
+            self._turn_off()
+        except Invalid as error:
+            self._off_problem = str(error)
 
     def _remember_end(self, book_id, state, error=None):
         if self.job["kind"] != "audiobook":
@@ -291,7 +362,8 @@ class Studio:
         job["before"] = (clock.reading(plans, book["speed"], work / "nothing read yet")
                          - clock.reading(plans, book["speed"], work))
         cover = work.parent / "cover"
-        details = Book(book["title"], book["author"], list(chapters), cover.read_bytes() if cover.exists() else None)
+        details = Book(book["title"], book["author"], list(chapters), cover.read_bytes() if cover.exists() else None,
+                       book["series"], book["number"], book["narrator"])
         timed, notice = _Timed(self, clock), False
         try:
             wavs = build.generate(plans, timed, book["speed"], work,

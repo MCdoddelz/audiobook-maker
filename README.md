@@ -1,6 +1,6 @@
 # audiobook-maker
 
-Turns an English EPUB or PDF into an audiobook with chapters, using AI voices on your own computer.
+Turns an English EPUB, PDF or Kindle book into an audiobook with chapters, using AI voices on your own computer.
 Linux only. It uses an AMD RX 7900 series card. If the card cannot be used, Kokoro voices fall back to the CPU.
 
 ## Install
@@ -19,7 +19,7 @@ The installer ends with a speed test of the graphics card and the CPU.
 
 This opens the app in your browser, at http://localhost:8765. Leave the terminal open while you use it.
 
-- Add an EPUB or PDF with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
+- Add an EPUB, PDF, MOBI or AZW3 with the button, or drop it on the page. `examples/test-book.epub` is a short story to try.
 - Untick chapters you do not want, and edit the text of the others. Edits are saved as you type, and the original can be restored.
 - Listen reads the text you have selected, or from the cursor, in the chosen voice.
 - Under the title, the app estimates how long the audiobook takes to make: as it is, with all Qwen voices, and with all Kokoro voices. The first estimates are rough; the app then learns the speed of your computer.
@@ -29,9 +29,27 @@ This opens the app in your browser, at http://localhost:8765. Leave the terminal
 - The **Pronunciation** tab says how names and unusual words should sound, in one book or in all of them.
 - **Read again**, in the Text tab, reads the sentences at the cursor in a new way (Qwen voices only). Make the audiobook again to use it.
 - **Check for mistakes**, in Settings, listens to the finished speech with [Whisper](https://huggingface.co/openai/whisper-large-v3-turbo). It reads Qwen sentences with skipped or wrong words again, and lists the ones that stay wrong in a Mistakes tab. Short repeated words can escape it. It needs the graphics card version of the app and 1.6 GB the first time.
+- **More**, above the text of a chapter, splits it at the cursor, joins it with the next one, or moves it. You can also drag chapters in the list.
+- **Turn off the computer afterwards** appears while an audiobook is being made. When the whole queue is done, there is a minute to cancel. It counts once, and pausing cancels it.
+- **Message when an audiobook is ready**, in Settings, lets your browser tell you. Keep the page open in a tab.
 - After an edit, making the audiobook again only reads the sentences that changed.
 
 Audiobooks are saved in `~/Audiobooks`; you can change that in Settings. Contents, index, notes and copyright pages start unticked.
+
+## Series, cover and other details
+
+The **Details** tab has the cover, the series, the number in the series and the narrator. They are written in the audiobook, so that
+players such as Audiobookshelf can sort by them. Many EPUB files already name their series, and the app then fills it in.
+
+Books of the same series share voices. A new book starts with the narrator of the one before it, and when you press **Find characters**,
+people from the other books get the voice they had there. For a book whose characters you already have, use
+**Change all voices → The same as in the rest of the series**. People are recognized by name, so fix a name that changed first.
+
+## Backup
+
+At the bottom of Settings, **Save a backup** puts your books, changes, characters, own voices, pronunciation and settings in one file.
+Finished audiobooks are not in it, so copy the folder `~/Audiobooks` yourself. Restoring adds what is missing and changes nothing that is
+already there. Settings are only restored if you did not change any yet.
 
 ## Two kinds of voices
 
@@ -89,6 +107,11 @@ parts of 20 pages. Look through the text before you make the audiobook, and use 
 
 Scanned PDFs, which are pictures of pages, are read with [Tesseract](https://github.com/tesseract-ocr/tesseract), about 2 seconds a page on each processor core.
 Clear scans give almost perfect text; look for wrong letters in poor ones. PDFs locked with a password cannot be read.
+
+## Kindle files
+
+MOBI, AZW and AZW3 files are read with [KindleUnpack](https://github.com/iscc/mobi). Copy-protected books, which includes most books
+bought from Amazon, and the newer KFX files cannot be read.
 
 ## Update
 

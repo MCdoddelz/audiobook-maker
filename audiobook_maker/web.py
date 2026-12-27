@@ -1,5 +1,7 @@
 """The browser screen. It only answers this computer."""
+import datetime
 import errno
+import io
 import logging
 import tempfile
 import threading
@@ -7,10 +9,12 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from PIL import Image, ImageOps
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
+from .backup import make_backup, restore
 from .book import BookError
 from .cast import BEST, QWEN, RECOMMENDED, own_voices
 from .library import Invalid, Library, chapter_plan, example_line, example_with, valid_voice, words
@@ -21,16 +25,20 @@ from .studio import Studio, audio_file, fingerprint
 from .voices import VoiceError, label, own_clip, say
 
 WORDS_PER_MINUTE = 165
+COVER_SIZE = 2000  # pixels, the longest side
+LARGEST_UPLOAD = 4 * 1024 ** 3  # bytes, for a backup of many books
 EXAMPLE = "This is how I sound when I read a line from your book."
 
 
 def _summary(library, book_id, book):
     audio = audio_file(book)
     included = sum(words(c["text"]) for c in book["chapters"] if c["include"])
-    return {"id": book_id, "title": book["title"], "author": book["author"], "voice": book["voice"],
+    cover = library.folder(book_id) / "cover"
+    return {"id": book_id, "title": book["title"], "author": book["author"], "series": book["series"],
+            "number": book["number"], "narrator": book["narrator"], "voice": book["voice"],
             "speed": book["speed"], "words": included,
             "minutes": round(included / WORDS_PER_MINUTE / book["speed"]),
-            "cover": (library.folder(book_id) / "cover").exists(),
+            "cover": str(cover.stat().st_mtime_ns) if cover.exists() else None,  # changes with the picture
             "audio": str(audio) if audio else None,
             "making": bool(book.get("making")), "problem": book.get("problem"),
             "changed": bool(audio) and book["made_from"] != fingerprint(book)}
@@ -42,7 +50,8 @@ def _full(library, book_id, book):
     return {**_summary(library, book_id, book), "chapters": chapters, "female": book["female"], "male": book["male"],
             "cast": [{**person, "own": own_voices(person), "lines": lines[person["id"]]} for person in book["cast"]],
             "pronunciation": book["words"], "own_voices": library.voices_for(book_id, book),
-            "mistakes": book.get("mistakes") or [],
+            "mistakes": book.get("mistakes") or [], "own_cover": bool(book.get("own_cover")),
+            "series_books": library.series_books(book_id, book),
             "unassigned": sum(c["speakers"].count(None) for c in book["chapters"] if c["include"])}
 
 
@@ -52,13 +61,28 @@ def _chapter(chapter):
     for number, (start, end) in enumerate(quotes(text)):
         parts += [[text[at:start], None], [text[start:end], number]]
         at = end
-    return {**chapter, "parts": [part for part in [*parts, [text[at:], None]] if part[0]]}
+    return {**{key: value for key, value in chapter.items() if key != "original"}, "parts": [part for part in [*parts, [text[at:], None]] if part[0]]}
+
+
+def _picture(file) -> bytes:
+    """A cover as a JPEG that every program can show."""
+    try:
+        with Image.open(file) as image:
+            image = ImageOps.exif_transpose(image)
+            image.thumbnail((COVER_SIZE, COVER_SIZE))
+            image = image.convert("RGBA")
+            white = Image.new("RGBA", image.size, "white")
+            out = io.BytesIO()
+            Image.alpha_composite(white, image).convert("RGB").save(out, "JPEG", quality=92)
+            return out.getvalue()
+    except Exception as error:  # Pillow raises many kinds
+        raise Invalid("This picture cannot be read. Choose a JPG, PNG or WebP file.") from error
 
 
 def create_app(library: Library, studio: Studio) -> Flask:
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     adding: dict = {}  # the scanned book that is being read
-    app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = LARGEST_UPLOAD
 
     @app.before_request
     def only_this_computer():
@@ -86,7 +110,8 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.get("/api/state")
     def state():
-        return jsonify(job=studio.job, engine=studio.engine(), queue=library.queue(), adding=adding)
+        return jsonify(job=studio.job, engine=studio.engine(), queue=library.queue(), adding=adding,
+                       ended=studio.ended, power=studio.power())
 
     @app.get("/api/voices")
     def voices():
@@ -144,7 +169,7 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def add_book():
         upload = request.files.get("book")
         if upload is None:
-            raise Invalid("Choose an EPUB or PDF file.")
+            raise Invalid("Choose an EPUB, PDF, MOBI or AZW3 file.")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "upload"
             upload.save(path)
@@ -182,6 +207,25 @@ def create_app(library: Library, studio: Studio) -> Flask:
             png = image.read(4) == b"\x89PNG"
         return send_file(path, mimetype="image/png" if png else "image/jpeg")
 
+    @app.put("/api/books/<book_id>/cover")
+    def set_cover(book_id):
+        library.folder(book_id)
+        upload = request.files.get("cover")
+        if upload is None:
+            raise Invalid("Choose a picture.")
+        library.set_cover(book_id, _picture(upload.stream))
+        return jsonify(_full(library, book_id, library.get(book_id)))
+
+    @app.delete("/api/books/<book_id>/cover")
+    def original_cover(book_id):
+        library.set_cover(book_id, None)
+        return jsonify(_full(library, book_id, library.get(book_id)))
+
+    @app.post("/api/books/<book_id>/series-voices")
+    def use_series_voices(book_id):
+        book, count = library.use_series_voices(book_id)
+        return jsonify({**_full(library, book_id, book), "recognized": count})
+
     @app.get("/api/books/<book_id>/chapters/<int:number>")
     def chapter(book_id, number):
         chapters = library.get(book_id)["chapters"]
@@ -194,6 +238,25 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.post("/api/books/<book_id>/chapters/<int:number>/restore")
     def restore_chapter(book_id, number):
         return jsonify(_full(library, book_id, library.restore_chapter(book_id, number)))
+
+    def free(book_id):
+        if studio.busy() and studio.job["book"] == book_id and studio.job["kind"] == "cast":
+            raise Invalid("The app is looking for the characters of this book. Wait for it before you change the order of the chapters.")
+
+    @app.post("/api/books/<book_id>/chapters/<int:number>/move")
+    def move_chapter(book_id, number):
+        free(book_id)
+        return jsonify(_full(library, book_id, library.move_chapter(book_id, number, request.get_json().get("to"))))
+
+    @app.post("/api/books/<book_id>/chapters/<int:number>/split")
+    def split_chapter(book_id, number):
+        free(book_id)
+        return jsonify(_full(library, book_id, library.split_chapter(book_id, number, request.get_json().get("at"))))
+
+    @app.post("/api/books/<book_id>/chapters/<int:number>/join")
+    def join_chapter(book_id, number):
+        free(book_id)
+        return jsonify(_full(library, book_id, library.join_chapter(book_id, number)))
 
     @app.patch("/api/books/<book_id>/chapters")
     def include_all(book_id):
@@ -313,6 +376,29 @@ def create_app(library: Library, studio: Studio) -> Flask:
     def give_up(book_id):
         studio.give_up(book_id)
         return "", 204
+
+    @app.post("/api/power")
+    def power():
+        wanted = request.get_json().get("on")
+        if not isinstance(wanted, bool):
+            raise Invalid("Expected on or off.")
+        studio.turn_off_after(wanted)
+        return jsonify(studio.power())
+
+    @app.get("/api/backup")
+    def backup():
+        file = tempfile.TemporaryFile()
+        make_backup(library, file)
+        file.seek(0)
+        return send_file(file, mimetype="application/zip", as_attachment=True,
+                         download_name=f"Audiobook Maker backup {datetime.date.today()}.zip")
+
+    @app.post("/api/backup")
+    def restore_backup():
+        upload = request.files.get("backup")
+        if upload is None:
+            raise Invalid("Choose a backup file.")
+        return jsonify(restore(library, upload.stream))
 
     @app.post("/api/pause")
     def pause():

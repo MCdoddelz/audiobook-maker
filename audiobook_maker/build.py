@@ -144,9 +144,19 @@ def _escape(value: str) -> str:
     return re.sub(r"([=;#\\\n])", r"\\\1", value)
 
 
+def _details(book) -> dict[str, str]:
+    """What audiobook programs read. The series is written in each of the ways that are in use."""
+    series = f"{book.series} #{book.number}" if book.number else book.series
+    details = {"album": book.title, "artist": book.author, "album_artist": book.author, "composer": book.narrator,
+               "grouping": series, "genre": "Audiobook"}
+    return {key: value for key, value in details.items() if value}
+
+
 def _metadata(book, chapters, wavs) -> str:
-    lines = [";FFMETADATA1", f"title={_escape(book.title)}", f"album={_escape(book.title)}",
-             f"artist={_escape(book.author)}", "genre=Audiobook"]
+    details = {"title": book.title, **_details(book)}
+    if book.series:
+        details.update(show=book.series, **({"episode_id": book.number} if book.number else {}))
+    lines = [";FFMETADATA1", *(f"{key}={_escape(value)}" for key, value in details.items())]
     start = 0
     for chapter, path in zip(chapters, wavs):
         with wave.open(str(path), "rb") as source:
@@ -191,11 +201,14 @@ def write_m4b(book, chapters, wavs, output: Path, work: Path, progress=lambda do
 
 def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: None):
     folder.mkdir(parents=True, exist_ok=True)
+    details = _details(book)
+    if book.series:
+        details.update(series=book.series, **({"series-part": book.number} if book.number else {}))
+    tags = [part for key, value in details.items() for part in ("-metadata", f"{key}={value}")]
 
     def encode(number, wav):
         title = chapters[number - 1].title
-        _ffmpeg("-i", wav, *LOUDNESS, "-b:a", "64k", "-metadata", f"title={title}",
-                "-metadata", f"album={book.title}", "-metadata", f"artist={book.author}",
+        _ffmpeg("-i", wav, *LOUDNESS, "-b:a", "64k", "-metadata", f"title={title}", *tags,
                 "-metadata", f"track={number}/{len(wavs)}", folder / f"{number:03} {safe_name(title)}.mp3")
     _encode_all(wavs, encode, progress)
 

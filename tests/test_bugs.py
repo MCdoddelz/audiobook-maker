@@ -101,3 +101,10 @@ def test_a_book_nested_too_deep(web):  # noqa: F811
     book = make_epub(web.tmp / "deep.epub", {"O/a b.xhtml": text}).read_bytes()
     answer = web.post("/api/books", data={"book": (io.BytesIO(book), "deep.epub")})
     assert answer.status_code == 400 and "damaged" in answer.json["error"]
+
+
+def test_a_book_without_its_files_is_left_out(web):  # noqa: F811
+    """A book may be removed just when the queue looks for the next one."""
+    path = add(web)
+    (web.tmp / "data" / "books" / "0123456789ab").mkdir()
+    assert [book["id"] for book in web.get("/api/books").json] == [path.split("/")[-1]]

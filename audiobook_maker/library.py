@@ -1,4 +1,5 @@
 """The books, text edits and settings kept between sessions."""
+import hashlib
 import itertools
 import os
 import re
@@ -8,8 +9,8 @@ import time
 import uuid
 from pathlib import Path
 
-from .book import Chapter, read_book
-from .cast import VOICES, change_all, free_voice, give_voices, new_person, own_voices, suggest, voice_of
+from .book import NUMBER, Chapter, read_book
+from .cast import VOICES, change_all, copy_voices, free_voice, give_voices, new_person, own_voices, plain, suggest, voice_of
 from .describe import LONGEST, short
 from .files import load_json, save, save_json
 from .people import DEFAULT_MODEL
@@ -18,7 +19,7 @@ from .pronounce import contains, plain_number, pronounce
 from .speech import NARRATOR, follow_edit, quotes
 from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder, own_clip, qwen_ready
 
-DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False,
+DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False, "notify": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
 MEASURED_LIMIT = 20000  # units of effort
 
@@ -72,6 +73,17 @@ def _prompt(value):
     return re.sub(r"\s+", " ", _text(value)).strip()[:LONGEST]
 
 
+def _detail(value):
+    return " ".join(_text(value).split())
+
+
+def _number(value):
+    value = _detail(value).replace(",", ".").rstrip(".")  # it is saved while you type
+    if value and not re.fullmatch(NUMBER, value):
+        raise Invalid("Write the place in the series as a number, such as 2 or 2.5.")
+    return value
+
+
 def _text(value):
     if not isinstance(value, str):
         raise Invalid("Expected text.")
@@ -91,10 +103,10 @@ def _folder(value):
     return value.strip()
 
 
-SETTINGS = {"voice": valid_voice, "female": valid_voice, "male": valid_voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag, "check": _flag,
+SETTINGS = {"voice": valid_voice, "female": valid_voice, "male": valid_voice, "ollama_model": _line, "speed": _speed, "device": _device, "mp3": _flag, "check": _flag, "notify": _flag,
             "keep_speech": _flag, "output_folder": _folder}
 BOOK_FIELDS = {"title": _line, "author": _line, "voice": valid_voice, "female": valid_voice, "male": valid_voice,
-               "speed": _speed}
+               "speed": _speed, "series": _detail, "number": _number, "narrator": _detail}
 CHAPTER_FIELDS = {"title": _line, "text": _text, "include": _flag}
 PERSON_FIELDS = {"name": _line, "gender": _gender, "main": _flag, "voice": _own_voice}
 
@@ -163,6 +175,19 @@ def _voices_in(book) -> set:
     return {book["voice"], book["female"], book["male"], *(p["voice"] for p in book.get("cast", ()) if p["main"])}
 
 
+def _place_in(original: str, text: str, at: int) -> int:
+    """Where a chapter that is split at this place in its edited text is split in its original text."""
+    if original == text:
+        return at
+    guess = at / len(text) * len(original)
+    for line in text[at:].split("\n"):
+        starts = [found.start() for found in re.finditer(f"^{re.escape(line)}$", original, re.M)] if line.strip() else []
+        if starts:
+            return min(starts, key=lambda start: abs(start - guess))
+    starts = [found.start() for found in re.finditer("^.", original, re.M)]
+    return min(starts, key=lambda start: abs(start - guess), default=0)
+
+
 def _set_text(chapter, text):
     chapter["speakers"] = follow_edit(chapter["text"], text, chapter["speakers"])
     chapter["text"] = text
@@ -174,7 +199,12 @@ class Library:
         self._books = self.root / "books"
         self._books.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._series = {}  # book id: when it was saved, and its title, series and number
         self._move_old_voices()
+
+    def locked(self):
+        """Use this in a with statement to keep everything as it is for a while."""
+        return self._lock
 
     # Settings
 
@@ -209,7 +239,7 @@ class Library:
     # Books
 
     def add(self, path: Path, name: str = "", progress=lambda done, total: None) -> str:
-        """Add an EPUB or PDF. The name is used as the title if the file does not carry one."""
+        """Add an EPUB, PDF or Kindle file. The name is used as the title if the file does not carry one."""
         book = read_book(path, name, progress)
         chapters = [{"title": c.title, "text": "\n\n".join(c.paragraphs), "include": not c.skipped_by_default}
                     for c in book.chapters]
@@ -221,12 +251,26 @@ class Library:
         partial.mkdir()
         if book.cover:
             (partial / "cover").write_bytes(book.cover)
+        others = self._others_in(book.series, book.number)
+        if others:  # sound like the rest of the series
+            settings = {**settings, **{key: self.get(others[0])[key] for key in ("voice", "female", "male", "speed")}}
         save_json(partial / "original.json", chapters)
         save_json(partial / "book.json", {
-            "title": book.title, "author": book.author, "voice": settings["voice"], "speed": settings["speed"],
+            "title": book.title, "author": book.author, "series": book.series, "number": book.number,
+            "narrator": book.narrator, "voice": settings["voice"], "speed": settings["speed"],
             "female": settings["female"], "male": settings["male"], "cast": [], "chapters": labelled, "audio": None, "made_from": None})
         partial.rename(self._books / book_id)
         return book_id
+
+    def put_back(self, book_id, files: dict[str, bytes], added: float | None):
+        """Add a book from a backup."""
+        partial = self._books / f".{book_id}"
+        partial.mkdir(exist_ok=True)
+        for name, content in files.items():
+            save(partial / name, content)
+        if added:  # the books are listed by the date of this file
+            os.utime(partial / "original.json", (added, added))
+        partial.rename(self._books / book_id)
 
     def folder(self, book_id: str) -> Path:
         folder = self._books / book_id
@@ -241,6 +285,8 @@ class Library:
             book.update(cast=[], female=settings["female"], male=settings["male"])
             for chapter in book["chapters"]:
                 chapter["speakers"] = [None] * len(quotes(chapter["text"]))
+        for key in ("series", "number", "narrator"):  # new in version 0.11
+            book.setdefault(key, "")
         book["words"] = self._words(book)
         book["sounds"] = [(w["word"], w["sound"]) for w in book["words"]]
         return book
@@ -269,8 +315,14 @@ class Library:
             return self.get(book_id)
 
     def ids(self) -> list[str]:
-        folders = [f for f in self._books.iterdir() if not f.name.startswith(".")]
-        return [f.name for f in sorted(folders, key=lambda f: (f / "original.json").stat().st_mtime, reverse=True)]
+        added = {}
+        for folder in self._books.iterdir():
+            if not folder.name.startswith("."):
+                try:
+                    added[folder.name] = (folder / "original.json").stat().st_mtime
+                except FileNotFoundError:  # removed just now
+                    pass
+        return sorted(added, key=added.get, reverse=True)
 
     def _change(self, book_id, change):
         with self._lock:
@@ -299,13 +351,126 @@ class Library:
         return self._change(book_id, change)
 
     def restore_chapter(self, book_id, number: int) -> dict:
-        original = self.chapter(load_json(self.folder(book_id) / "original.json"), number)
-
         def change(book):
             chapter = self.chapter(book["chapters"], number)
+            original = chapter.get("original") or load_json(self.folder(book_id) / "original.json")[number]
             chapter["title"] = original["title"]
             _set_text(chapter, original["text"])
         return self._change(book_id, change)
+
+    # The order of the chapters
+
+    def _change_order(self, book_id, change) -> dict:
+        """The originals are kept in the order of the file, so each chapter first gets its own."""
+        def keep_and_change(book):
+            if any("original" not in chapter for chapter in book["chapters"]):
+                for chapter, original in zip(book["chapters"], load_json(self.folder(book_id) / "original.json")):
+                    chapter["original"] = {"title": original["title"], "text": original["text"]}
+            change(book["chapters"])
+        return self._change(book_id, keep_and_change)
+
+    def move_chapter(self, book_id, number: int, to) -> dict:
+        def change(chapters):
+            self.chapter(chapters, number)
+            if isinstance(to, bool) or not isinstance(to, int) or not 0 <= to < len(chapters):
+                raise Invalid("The chapter cannot be moved there.")
+            chapters.insert(to, chapters.pop(number))
+        return self._change_order(book_id, change)
+
+    def split_chapter(self, book_id, number: int, position) -> dict:
+        """Start a new chapter at the paragraph with this position in the text."""
+        def change(chapters):
+            chapter = self.chapter(chapters, number)
+            text = chapter["text"]
+            if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position <= len(text):
+                raise Invalid("The text has changed. Open the chapter again.")
+            at = text.rfind("\n", 0, position) + 1
+            before, after = text[:at].rstrip(), text[at:].lstrip("\n")
+            if not before or not after.strip():
+                raise Invalid("Put the cursor in the paragraph where the new chapter should start.")
+            original = chapter["original"]
+            cut = _place_in(original["text"], text, len(text) - len(after))
+            first = after.split("\n", 1)[0].strip()
+            title = first if len(first) <= 60 and not re.search(r"[.,;:]$", first) else f"{chapter['title']}, continued"
+            count = len(quotes(before))
+            new = {**chapter, "title": title, "text": after, "speakers": chapter["speakers"][count:],
+                   "original": {"title": title, "text": original["text"][cut:] or after}}
+            chapter.update(text=before, speakers=chapter["speakers"][:count],
+                           original={**original, "text": original["text"][:cut].rstrip() or before})
+            chapters.insert(number + 1, new)
+        return self._change_order(book_id, change)
+
+    def join_chapter(self, book_id, number: int) -> dict:
+        """Add the next chapter to the end of this one."""
+        def change(chapters):
+            chapter = self.chapter(chapters, number)
+            if number + 1 == len(chapters):
+                raise Invalid("There is no next chapter to join with.")
+            following = chapters.pop(number + 1)
+
+            def both(*texts):
+                return "\n\n".join(text for text in texts if text.strip())
+            chapter.update(text=both(chapter["text"], following["text"]),
+                           speakers=chapter["speakers"] + following["speakers"],
+                           include=chapter["include"] or following["include"],
+                           original={**chapter["original"], "text": both(chapter["original"]["text"], following["original"]["text"])})
+        return self._change_order(book_id, change)
+
+    # Series
+
+    def _others_in(self, series: str, number: str, book_id="") -> list[str]:
+        """The other books of this series: first the ones before this book, the nearest first."""
+        found = []
+        for other in self.ids() if series else ():
+            saved = (self.folder(other) / "book.json").stat().st_mtime_ns
+            if self._series.get(other, (0,))[0] != saved:
+                book = self.get(other)
+                self._series[other] = saved, book["title"], book["series"], book["number"]
+            _, _, its_series, its_number = self._series[other]
+            if other != book_id and plain(its_series) == plain(series):
+                away = float(number) - float(its_number) if number and its_number else None
+                found.append(((away is None, away is not None and away < 0, abs(away or 0)), other))
+        return [other for _, other in sorted(found, key=lambda one: one[0])]
+
+    def series_books(self, book_id, book) -> list[str]:
+        """The titles of the other books in its series."""
+        return [self._series[other][1] for other in self._others_in(book["series"], book["number"], book_id)]
+
+    def _series_people(self, book_id, book) -> list[list[dict]]:
+        """The characters of the other books in the series, for each book. Voices that were deleted are left out."""
+        known = self.own_voices()
+        return [[person for person in self.get(other)["cast"]
+                 if not (person["voice"] or "").startswith(OWN) or person["voice"] in known]
+                for other in self._others_in(book["series"], book["number"], book_id)]
+
+    def use_series_voices(self, book_id) -> tuple[dict, int]:
+        """Take over the voices of the series. Returns the book, and how many characters were recognized."""
+        count = 0
+
+        def change(book):
+            nonlocal count
+            others = self._others_in(book["series"], book["number"], book_id)
+            if not others:
+                raise Invalid("There are no other books of this series in the library.")
+            book.update({key: self.get(others[0])[key] for key in ("voice", "female", "male")})
+            count = len(copy_voices(book["cast"], self._series_people(book_id, book)))
+        return self._change(book_id, change), count
+
+    # Covers
+
+    def set_cover(self, book_id, image: bytes | None):
+        """Use this picture, or None for the cover that came with the book."""
+        with self._lock:
+            cover, original = self.folder(book_id) / "cover", self.folder(book_id) / "original-cover"
+            if image:
+                if not self.get(book_id).get("own_cover") and cover.exists():
+                    save(original, cover.read_bytes())
+                save(cover, image)
+            elif original.exists():
+                original.replace(cover)
+            elif self.get(book_id).get("own_cover"):
+                cover.unlink(missing_ok=True)
+            self._change(book_id, lambda book: book.update(own_cover=hashlib.sha256(image).hexdigest()[:16] if image else None))
 
     # Characters
 
@@ -474,7 +639,7 @@ class Library:
                     chapter["speakers"] = follow_edit(texts[number], chapter["text"], speakers[number])
                 else:
                     chapter["speakers"] = [None] * len(chapter["speakers"])
-            new.extend(suggest(book, self.main_kind(), previous))
+            new.extend(suggest(book, self.main_kind(), previous, self._series_people(book_id, book)))
         self._change(book_id, change)
         return new
 
@@ -540,7 +705,10 @@ class Library:
                         path.unlink()
                     if not any(folder.iterdir()):
                         folder.rmdir()
-            shutil.rmtree(self.folder(book_id))
+            # Hide the folder first, so a half-removed book never shows up.
+            gone = self._books / f".{book_id}-{uuid.uuid4().hex[:6]}"
+            self.folder(book_id).rename(gone)
+            shutil.rmtree(gone)
             for voice, about in self.own_voices().items():
                 if about["book"] == book_id and not about["favorite"]:
                     try:

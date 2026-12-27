@@ -9,7 +9,7 @@ let job = null;
 let sample = null;    // the sample that is playing
 let voices = [];      // groups of voices: Qwen and Kokoro, female and male
 let chapter = null;   // the open chapter as the speakers view shows it
-let part = "text";    // the open part of the book page: text, cast, words or mistakes
+let part = "text";    // the open part of the book page: text, cast, words, details or mistakes
 let describing = null; // the character whose own voice is being made on the page
 let queue = [];       // the books that wait to be made
 let speakersShown = false;
@@ -36,8 +36,10 @@ async function api(method, path, body) {
 }
 
 let toastTimer;
-function complain(error) {
-  $("toast").textContent = error.message;
+const complain = (error) => tell(error.message, true);
+function tell(text, bad = false) {
+  $("toast").textContent = text;
+  $("toast").classList.toggle("problem", bad);
   $("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 7000);
@@ -116,6 +118,8 @@ function status(b) {
   return ["none", "Not made yet"];
 }
 
+const inSeries = (b) => (b.series && b.number ? `${b.series}, book ${b.number}` : b.series);
+
 async function removeBook(b) {
   const answer = await ask(`Remove “${b.title}” and your changes to it from the library? Voices you made for it are deleted too, except favorites.`, "Remove",
     b.audio ? "Also delete the finished audiobook from your computer" : "");
@@ -145,8 +149,8 @@ const showBooks = attempt(async () => {
       await showBooks();
     });
     return element("li", {}, element("a", { href: `#/book/${b.id}` },
-      b.cover ? element("img", { src: `/api/books/${b.id}/cover`, alt: "" }) : element("span", { className: "blank" }),
-      element("div", {}, element("div", { className: "name", textContent: b.title }), element("div", { className: "muted", textContent: b.author })),
+      b.cover ? element("img", { src: `/api/books/${b.id}/cover?${b.cover}`, alt: "" }) : element("span", { className: "blank" }),
+      element("div", {}, element("div", { className: "name", textContent: b.title }), element("div", { className: "muted", textContent: [b.author, inSeries(b)].filter(Boolean).join("  ·  ") })),
       element("span", { className: "muted", textContent: duration(b.minutes) }),
       element("span", { className: `status ${colour}`, textContent: label })), line, remove);
   }));
@@ -245,10 +249,7 @@ async function openBook(id) {
   describing = null;
   current = Math.max(0, book.chapters.findIndex((c) => c.include));
   $("saved").textContent = "";
-  $("cover").hidden = !book.cover;
-  if (book.cover) $("cover").src = `/api/books/${id}/cover`;
-  $("title").value = book.title;
-  $("author").value = book.author;
+  for (const field of ["title", "author", "series", "number", "narrator"]) $(field).value = book[field];
   drawBook();
   loadPlayer();
   await openChapter(current);
@@ -262,6 +263,7 @@ function drawBook() {
   drawCast();
   drawWords();
   drawMistakes();
+  drawDetails();
   drawPart();
   drawJob();
   loadEstimate();
@@ -299,7 +301,7 @@ function drawPart() {
   if (part === "mistakes" && !book.mistakes.length) part = "text";
   for (const tab of document.querySelectorAll("[data-part]")) tab.classList.toggle("on", tab.dataset.part === part);
   $("work").hidden = part !== "text";
-  for (const name of ["cast", "words", "mistakes"]) $(name).hidden = part !== name;
+  for (const name of ["cast", "words", "details", "mistakes"]) $(name).hidden = part !== name;
   $("mistakes-tab").hidden = !book.mistakes.length;
   $("mistakes-tab").textContent = `Mistakes (${book.mistakes.length})`;
   $("view").hidden = !book.cast.length;
@@ -327,10 +329,72 @@ function drawChapters() {
     box.onchange = () => change("PATCH", chapterPath(number), { include: box.checked });
     const name = element("button", { title: c.title, onclick: () => openChapter(number) },
       element("span", { textContent: c.title }), element("span", { className: "muted", textContent: c.words.toLocaleString("en") }));
-    return element("li", { className: `${number === current ? "on" : ""} ${c.include ? "" : "off"}` }, box, name);
+    const line = element("li", { className: `${number === current ? "on" : ""} ${c.include ? "" : "off"}`, draggable: true }, box, name);
+    line.ondragstart = (event) => {
+      dragged = number;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", c.title);
+    };
+    line.ondragend = () => { dragged = null; showGap(null); };
+    line.ondragover = (event) => {
+      if (dragged === null) return;
+      event.preventDefault();
+      showGap(line, isBelow(line, event));
+    };
+    line.ondrop = (event) => {
+      if (dragged === null) return;
+      event.preventDefault();
+      const gap = number + (isBelow(line, event) ? 1 : 0);
+      const from = dragged, to = gap > from ? gap - 1 : gap;
+      dragged = null;
+      if (to !== from) moveChapter(from, to);
+    };
+    return line;
   }));
   $("chapters").scrollTop = scroll;
 }
+
+let dragged = null;  // the number of the chapter that is being dragged
+const isBelow = (line, event) => { const { top, height } = line.getBoundingClientRect(); return event.clientY > top + height / 2; };
+function showGap(line, below) {
+  for (const other of $("chapters").children) {
+    other.classList.toggle("above", other === line && !below);
+    other.classList.toggle("below", other === line && below);
+  }
+}
+
+// Change the order of the chapters. next is the chapter to show afterwards.
+const reorder = attempt(async (number, action, body, next) => {
+  const { id } = book;
+  await flush();
+  const changed = await api("POST", `/books/${id}/chapters/${number}/${action}`, body);
+  if (!book || book.id !== id) return;
+  current = next;
+  showAgain(id, changed);
+  await openChapter(next);
+  $("chapters").children[next]?.scrollIntoView({ block: "nearest" });
+});
+
+function moveChapter(from, to) {
+  const shown = current === from ? to : current - (from < current) + (to <= current - (from < current));
+  return reorder(from, "move", { to }, shown);
+}
+
+const moreForChapter = attempt(async (action) => {
+  const last = book.chapters.length - 1, title = book.chapters[current].title;
+  if (action === "up" && current > 0) await moveChapter(current, current - 1);
+  if (action === "down" && current < last) await moveChapter(current, current + 1);
+  if (action === "split") await reorder(current, "split", { at: speakersShown ? listenFrom : wholeLetters($("text").value.slice(0, $("text").selectionStart)) }, current + 1);
+  if (action === "join" && current < last
+    && await ask(`Join “${title}” with “${book.chapters[current + 1].title}”? They become one chapter with the first title.`, "Join")) await reorder(current, "join", {}, current);
+  if (action === "restore" && await ask("Bring back the original text of this chapter? Your edits to it are lost.", "Restore")) {
+    await change("POST", `${chapterPath(current)}/restore`);
+    await openChapter(current);
+  }
+});
+
+// The app counts whole characters, while the browser counts some of them double.
+const wholeLetters = (text) => [...text].length;
 
 const openChapter = attempt(async (number) => {
   await flush();
@@ -350,10 +414,10 @@ const openChapter = attempt(async (number) => {
   drawChapters();
 });
 
-function editField(id, path, field) {
+function editField(id, path, field, needed = true) {
   $(id).oninput = () => {
     const value = $(id).value;
-    if (field !== "text" && !value.trim()) return;
+    if (needed && !value.trim()) return;
     const target = path();
     later({ key: target + field, path: target, changes: { [field]: value } });
   };
@@ -363,8 +427,7 @@ const listen = attempt(async () => {
   if (sample) { stopSample(); return; }
   const { value, selectionStart: start, selectionEnd: end } = $("text");
   const from = start === end ? value.lastIndexOf("\n", start - 1) + 1 : start;
-  // The app counts whole characters, while the browser counts some of them double.
-  const count = (text) => [...text].length;
+  const count = wholeLetters;
   const wanted = speakersShown
     ? { chapter: current, start: listenFrom, end: count(chapter.text) }
     : { chapter: current, start: count(value.slice(0, from)), end: count(start === end ? value : value.slice(0, end)) };
@@ -430,6 +493,7 @@ function drawCast() {
   }
   const all = $("all-voices");
   all.value = "";
+  all.querySelector("[value=series]").hidden = !book.series_books.length;
   all.onchange = attempt(async () => {
     const wanted = all.value;
     all.value = "";
@@ -437,6 +501,7 @@ function drawCast() {
       if (await ask("Let Ollama choose the ready-made Qwen voice that fits each main character best? This replaces their voices, except the ones you made from a prompt.", "Choose voices")) await begin(`/books/${book.id}/cast/fit`);
       return;
     }
+    if (wanted === "series") { await seriesVoices(); return; }
     if (wanted !== "own") { await change("POST", `/books/${book.id}/voices`, { kind: wanted }); return; }
     if (await ask("Give every main character a voice of their own? Ollama writes a prompt for each voice from the book, and Qwen makes it. You can change them afterwards.", "Make voices")) await begin(`/books/${book.id}/cast/voices`);
   });
@@ -577,6 +642,44 @@ function drawOwnVoice(person) {
     element("ul", { className: "own-voices" }, ...versions));
 }
 
+// Details
+
+function drawDetails() {
+  const picture = book.cover ? `/api/books/${book.id}/cover?${book.cover}` : "";
+  for (const id of ["cover", "big-cover"]) {
+    $(id).hidden = !picture;
+    if (picture) $(id).src = picture;
+  }
+  $("no-cover").hidden = Boolean(picture);
+  $("change-cover").textContent = picture ? "Change cover" : "Add cover";
+  $("original-cover").hidden = !book.own_cover;
+  $("same-series").hidden = !book.series_books.length;
+  $("same-series").firstChild.textContent = `Also in this series: ${book.series_books.map((title) => `“${title}”`).join(", ")}.`;
+}
+
+async function changeCover(file) {
+  const { id } = book, form = new FormData();
+  form.append("cover", file);
+  await flush();
+  showAgain(id, await api("PUT", `/books/${id}/cover`, form));
+}
+
+const seriesVoices = attempt(async () => {
+  const { id } = book;
+  if (!(await ask(`Use the narrator and the character voices of “${book.series_books[0]}”${book.series_books.length > 1 ? " and the rest of the series" : ""} in this book? They replace the voices chosen here.`, "Use their voices"))) return;
+  await flush();
+  const changed = await api("POST", `/books/${id}/series-voices`);
+  if (!showAgain(id, changed)) return;
+  tell(changed.recognized ? `${changed.recognized} ${changed.recognized === 1 ? "character has" : "characters have"} the same voice as before.`
+    : book.cast.length ? "The narrator has the same voice. No characters were recognized."
+      : "The narrator has the same voice. Characters get theirs when you press Find characters.");
+});
+
+const loadSeries = attempt(async () => {
+  const names = [...new Set((await api("GET", "/books")).map((b) => b.series).filter(Boolean))].sort();
+  $("all-series").replaceChildren(...names.map((value) => element("option", { value })));
+});
+
 // Pronunciation
 
 const saveWords = (words) => change("PUT", `/books/${book.id}/pronunciation`, words);
@@ -630,7 +733,7 @@ function drawMistakes() {
 }
 
 const readAgain = attempt(async () => {
-  const count = (text) => [...text].length;
+  const count = wholeLetters;
   const start = speakersShown ? listenFrom : count($("text").value.slice(0, $("text").selectionStart));
   await play($("again"), null, () => api("POST", `/books/${book.id}/again`, { chapter: current, start }));
   $("again").textContent = "Read again";
@@ -748,6 +851,33 @@ function drawJob() {
   else $("job-bar").value = share;
 }
 
+// Messages when an audiobook is ready, and turning off the computer
+
+let told = null;  // the number of the last audiobook there was a message about
+let notify = false;
+function tellEnded(ended) {
+  const last = Math.max(0, ...ended.map((one) => one.id));
+  if (told !== null && notify && window.Notification?.permission === "granted") {
+    for (const one of ended.filter(({ id }) => id > told)) {
+      const message = new Notification(one.error ? `“${one.title}” could not be made` : `“${one.title}” is ready`,
+        { body: one.error || "Your audiobook is finished.", icon: "/static/icon.svg", tag: `audiobook-${one.id}` });
+      message.onclick = () => { window.focus(); location.hash = `#/book/${one.book}`; message.close(); };
+    }
+  }
+  told = last;
+}
+
+let power = {};
+function drawPower(now) {
+  if (now.problem && now.problem !== power.problem) complain(new Error(now.problem));
+  power = now;
+  for (const box of document.querySelectorAll(".off input")) box.checked = power.on;
+  const making = job && job.kind === "audiobook";
+  for (const label of document.querySelectorAll(".off")) label.hidden = !(working() && making);
+  $("countdown").hidden = power.seconds === null;
+  $("countdown").firstChild.textContent = `Everything is made. The computer turns off in ${power.seconds} seconds.`;
+}
+
 let ending = "";  // what the running job was asked: to pause, or to stop (then this is the kind of job)
 let engine = {};
 async function poll() {
@@ -759,6 +889,8 @@ async function poll() {
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
     if (!working()) ending = "";
+    tellEnded(state.ended);
+    drawPower(state.power);
     const queued = queue.join() !== state.queue.join();
     queue = state.queue;
     if (state.adding.total) $("add").textContent = `Reading page ${state.adding.done} of ${state.adding.total}…`;
@@ -776,7 +908,7 @@ async function poll() {
     } else if (book) { drawJob(); if (queued) drawFacts(); }
     if (!$("books").hidden && (queued || before && job && (before.state !== job.state || before.id !== job.id))) showBooks();
   } catch { /* the next action explains that the app is not running */ }
-  setTimeout(poll, working() || $("add").disabled ? 700 : 3000);
+  setTimeout(poll, working() || $("add").disabled || power.seconds !== null ? 700 : 3000);
 }
 
 // Player
@@ -821,14 +953,39 @@ const showSettings = attempt(async () => {
 });
 
 async function saveSetting({ target }) {
+  if (target.name === "notify" && target.checked) {
+    const answer = window.Notification ? await Notification.requestPermission() : "denied";
+    if (answer !== "granted") {
+      target.checked = false;
+      complain(new Error("Your browser does not allow messages from this page. Allow notifications for it in the browser, next to the address."));
+      return;
+    }
+  }
   const value = target.type === "checkbox" ? target.checked : target.name === "speed" ? Number(target.value) : target.value;
   try {
-    await api("PATCH", "/settings", { [target.name]: value });
+    ({ notify } = await api("PATCH", "/settings", { [target.name]: value }));
     $("folder-error").textContent = "";
   } catch (error) {
     if (target.name === "output_folder") $("folder-error").textContent = error.message; else complain(error);
   }
 }
+
+const restoreBackup = attempt(async (file) => {
+  const button = $("restore-backup"), form = new FormData();
+  form.append("backup", file);
+  button.disabled = true;
+  button.textContent = "Restoring…";
+  try {
+    const { books, voices: made, settings, failed } = await api("POST", "/backup", form);
+    const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    if (settings) await showSettings();
+    const added = books || made ? `Added ${count(books, "book")} and ${count(made, "voice")}.` : "Everything in this backup was already here.";
+    tell(failed.length ? `${added} These could not be read: ${failed.join(", ")}.` : added, failed.length > 0);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Choose file";
+  }
+});
 
 // Pages
 
@@ -854,6 +1011,7 @@ async function route() {
 
 async function start() {
   voices = await api("GET", "/voices");
+  ({ notify } = await api("GET", "/settings"));
 
   // While a book is opened or left, there is nothing to change yet.
   for (const kind of ["click", "input", "change"]) {
@@ -865,8 +1023,35 @@ async function start() {
   $("speed").onchange = () => change("PATCH", `/books/${book.id}`, { speed: Number($("speed").value) });
   editField("title", () => `/books/${book.id}`, "title");
   editField("author", () => `/books/${book.id}`, "author");
+  for (const field of ["series", "number", "narrator"]) editField(field, () => `/books/${book.id}`, field, false);
+  $("series").onfocus = loadSeries;
+  $("series").onchange = attempt(async () => {
+    const { id } = book;
+    await flush();
+    if (book?.id === id && book.series_books.length) await seriesVoices();
+  });
+  $("change-cover").onclick = () => $("cover-file").click();
+  $("cover-file").onchange = attempt(async () => {
+    const [file] = $("cover-file").files;
+    if (file) await changeCover(file);
+    $("cover-file").value = "";
+  });
+  $("original-cover").onclick = () => change("DELETE", `/books/${book.id}/cover`);
+  $("series-voices").onclick = seriesVoices;
+  $("restore-backup").onclick = () => $("backup-file").click();
+  $("backup-file").onchange = async () => {
+    const [file] = $("backup-file").files;
+    $("backup-file").value = "";
+    if (file) await restoreBackup(file);
+  };
+  for (const box of document.querySelectorAll(".off input")) {
+    box.onchange = attempt(async () => {
+      try { drawPower(await api("POST", "/power", { on: box.checked })); } catch (error) { box.checked = power.on; throw error; }
+    });
+  }
+  $("countdown").lastChild.onclick = attempt(async () => drawPower(await api("POST", "/power", { on: false })));
   editField("chapter-title", () => chapterPath(current), "title");
-  editField("text", () => chapterPath(current), "text");
+  editField("text", () => chapterPath(current), "text", false);
   $("all").onchange = () => change("PATCH", `/books/${book.id}/chapters`, { include: $("all").checked });
   $("listen").onclick = listen;
   for (const tab of document.querySelectorAll("[data-part]")) tab.onclick = () => { part = tab.dataset.part; drawPart(); };
@@ -877,10 +1062,10 @@ async function start() {
   });
   $("find").onclick = findCast;
   $("add-person").onclick = addPerson;
-  $("restore").onclick = async () => {
-    if (!(await ask("Bring back the original text of this chapter? Your edits to it are lost.", "Restore"))) return;
-    await change("POST", `${chapterPath(current)}/restore`);
-    await openChapter(current);
+  $("more").onchange = () => {
+    const action = $("more").value;
+    $("more").value = "";
+    moreForChapter(action);
   };
   $("remove").onclick = attempt(async () => {
     if (await removeBook(book)) location.hash = "#/";
@@ -934,7 +1119,9 @@ async function start() {
     event.preventDefault();
     depth = 0;
     $("drop").hidden = true;
-    addBooks([...event.dataTransfer.files]);
+    const dropped = [...event.dataTransfer.files];
+    if (book && dropped.length === 1 && dropped[0].type.startsWith("image/")) attempt(changeCover)(dropped[0]);
+    else addBooks(dropped);
   });
 
   addEventListener("hashchange", route);

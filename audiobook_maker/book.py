@@ -8,6 +8,9 @@ SKIP_TITLES = re.compile(
     r"(foot|end)?notes|bibliography|also by.*|landmarks|list of (figures|illustrations))$", re.I)
 
 
+NUMBER = r"\d{1,4}(\.\d{1,2})?"  # the place of a book in a series: 2, or 2.5 for a story in between
+
+
 class BookError(Exception):
     """The book cannot be read; the message says why."""
 
@@ -32,6 +35,9 @@ class Book:
     author: str
     chapters: list[Chapter]
     cover: bytes | None = None
+    series: str = ""
+    number: str = ""  # the place of the book in the series
+    narrator: str = ""
 
 
 def clean(text) -> str:
@@ -48,7 +54,10 @@ def read_book(path: Path, name: str = "", progress=lambda done, total: None) -> 
     if start.startswith(b"PK"):
         from .epub import read_epub
         try:
-            return read_epub(path)
+            return read_epub(path, name)
         except RecursionError:
             raise BookError("The EPUB is damaged: its text is nested too deep.") from None
-    raise BookError(f"{path} is not an EPUB or PDF file.")
+    from .kindle import is_kindle, read_kindle
+    if is_kindle(start):
+        return read_kindle(path, name)
+    raise BookError(f"{path} is not an EPUB, PDF, MOBI or AZW3 file.")
