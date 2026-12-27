@@ -8,6 +8,8 @@ the CPU uses ONNX Runtime, so it still works when PyTorch or ROCm is broken or m
 import hashlib
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import warnings
 from importlib.util import find_spec
@@ -280,14 +282,18 @@ def download(name, url, digest, folder="") -> Path:
     target.parent.mkdir(exist_ok=True)
     say(f"Downloading {name} (first time only)...")
     partial = target.with_suffix(".part")
-    checksum = hashlib.sha256()
-    try:
-        with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
-            while block := response.read(1 << 20):
-                checksum.update(block)
-                out.write(block)
-    except OSError as error:
-        raise VoiceError(f"{name} could not be downloaded: {reason(error)}") from error
+    for wait in (2, 5, None):  # a busy server often answers a moment later
+        checksum = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
+                while block := response.read(1 << 20):
+                    checksum.update(block)
+                    out.write(block)
+            break
+        except OSError as error:
+            if wait is None or not isinstance(error, (urllib.error.URLError, ConnectionError, TimeoutError)):
+                raise VoiceError(f"{name} could not be downloaded: {reason(error)}") from error
+        time.sleep(wait)
     if checksum.hexdigest() != digest:
         partial.unlink()
         raise VoiceError(f"The download of {name} was damaged. Please try again.")

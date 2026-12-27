@@ -1,5 +1,7 @@
+import hashlib
 import json
 import subprocess
+import urllib.error
 import zipfile
 
 import numpy as np
@@ -134,3 +136,22 @@ def test_book_resumes_and_has_chapters(tmp_path):
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-of", "json", "-show_chapters", "-show_format", str(out)]))
     assert [c["tags"]["title"] for c in info["chapters"]] == ["Tea", "One", "Two"]
     assert info["format"]["tags"]["title"] == "Tea; a = Story"
+
+
+def test_a_download_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(voices, "data_folder", lambda: tmp_path)
+    monkeypatch.setattr(voices.time, "sleep", lambda seconds: None)
+    good, tries = tmp_path / "good", []
+    good.write_bytes(b"model")
+
+    def busy(url):
+        tries.append(url)
+        if len(tries) < 3:
+            raise urllib.error.HTTPError(url, 503, "busy", {}, None)
+        return open(good, "rb")
+    monkeypatch.setattr(voices.urllib.request, "urlopen", busy)
+    assert voices.download("a.bin", "x", hashlib.sha256(b"model").hexdigest()).read_bytes() == b"model"
+    assert len(tries) == 3
+    monkeypatch.setattr(voices.urllib.request, "urlopen", lambda url: (_ for _ in ()).throw(urllib.error.HTTPError(url, 503, "busy", {}, None)))
+    with pytest.raises(voices.VoiceError, match="could not be downloaded"):
+        voices.download("b.bin", "x", "")
