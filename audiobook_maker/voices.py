@@ -95,8 +95,11 @@ def _hide_library_warnings():
 def best_card(torch) -> str:
     if not torch.cuda.is_available():  # ROCm cards appear under PyTorch's "cuda" name
         raise VoiceError("PyTorch does not see a graphics card")
-    # A processor's built-in graphics can be listed first, so take the largest memory.
-    index = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+    # A processor's built-in graphics can be listed first, and on Windows it can seem to have more memory than the card.
+    def size(index):
+        card = torch.cuda.get_device_properties(index)
+        return not getattr(card, "is_integrated", False), card.total_memory
+    index = max(range(torch.cuda.device_count()), key=size)
     return f"cuda:{index}"
 
 

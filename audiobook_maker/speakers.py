@@ -46,9 +46,7 @@ class SpeakerModel:
         self._compare.eval()
         self._device = "cpu"
         if device != "cpu" and torch.cuda.is_available():
-            index = max(range(torch.cuda.device_count()),
-                        key=lambda i: torch.cuda.get_device_properties(i).total_memory)
-            self._use(f"cuda:{index}")
+            self._use(best_card(torch))
 
     @property
     def device(self) -> str:

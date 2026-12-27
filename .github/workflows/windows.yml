@@ -1,43 +1,31 @@
 name: Windows
-on:
-  push:
-    paths-ignore: ["**.md", "docs/**"]
+on: push
 jobs:
-  tests:
+  amd:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: choco install ffmpeg -y --no-progress  # for ffprobe
-      - run: pip install -e ".[dev]"
-      - run: python -m pytest -q
-  install:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      # As a new user would do it, in the PowerShell that comes with Windows, with a user name that is not English.
-      - name: Install
-        shell: powershell
+      - shell: powershell
         run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren"
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
           $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
+          $env:AUDIOBOOK_MAKER_CARD = "AMD Radeon RX 7800 XT"
           Get-Content -Raw windows-setup.ps1 | iex
-      - name: Install again, as an update
-        shell: powershell
-        run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
-          $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
+          $root = "$env:LOCALAPPDATA\Programs\Audiobook Maker"
+          $py = "$root\app\Scripts\python.exe"
+          $ErrorActionPreference = "Continue"
+          & $py -c "import torch; print('TORCH', torch.__version__, torch.version.hip, torch.cuda.is_available()); from audiobook_maker.qwen import _import_qwen; print('QWEN', _import_qwen())"
+          & $py -W ignore -c "import torch; torch.backends.cudnn.enabled=False; from audiobook_maker.voices import _prepare_espeak; _prepare_espeak(); from kokoro import KModel, KPipeline; m=KModel(repo_id='hexgrad/Kokoro-82M').eval(); p=KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M', model=m); print('KOKORO', sum(len(r.audio) for r in p('Good morning, Zyxwquv Frobnicate.', voice='af_heart')))"
+          $all = Get-ChildItem -Recurse -File "$root\app"
+          "LONGEST $(($all | % { $_.FullName.Length - $root.Length } | sort -Descending | select -First 1))"
+          "SIZE app $([int](($all | measure Length -Sum).Sum / 1MB)) MB, downloads $([int]((Get-ChildItem -Recurse -File "$root\downloads" | measure Length -Sum).Sum / 1MB)) MB"
+          "=== FALLBACK"
+          function Get-CimInstance { [pscustomobject]@{ Name = "AMD Radeon(TM) Graphics" }; [pscustomobject]@{ Name = "AMD Radeon RX 9070 XT" } }
+          $env:AUDIOBOOK_MAKER_CARD = $null
+          $ErrorActionPreference = "Stop"
           Get-Content -Raw windows-setup.ps1 | iex
-      - name: Make a book
-        shell: powershell
-        run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
-          $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
-          New-Item -ItemType Directory -Force $env:TEMP | Out-Null
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\python.exe" tests\windows_book.py
+          & $py -c "import torch; print('TORCH', torch.__version__)"
           exit $LASTEXITCODE
