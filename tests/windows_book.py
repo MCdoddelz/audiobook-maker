@@ -8,6 +8,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -26,8 +27,12 @@ def ask(method, path, body=None, file=None):
         data = (f'--{mark}\r\nContent-Disposition: form-data; name="book"; filename="{file[0]}"\r\n\r\n'.encode()
                 + file[1] + f"\r\n--{mark}--\r\n".encode())
     request = urllib.request.Request(ADDRESS + path, data, headers, method=method)
-    with urllib.request.urlopen(request, timeout=600) as response:
-        content = response.read()
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            content = response.read()
+    except urllib.error.HTTPError as error:
+        print("The app said:", error.read().decode(), flush=True)
+        raise
     return json.loads(content) if content else None
 
 

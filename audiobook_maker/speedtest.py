@@ -55,9 +55,9 @@ def test_voice(narrator, voice) -> dict:
     """How many seconds of speech one second of work gives."""
     narrator.speak_many([(TEST_SENTENCE, voice)], 1.0)  # loads the voice, which does not count
     pieces = [(line, voice) for line in STORY.split("\n\n")] * 2
-    began = time.monotonic()
+    began = time.perf_counter()
     sounds = narrator.speak_many(pieces, 1.0)
-    taken = time.monotonic() - began
+    taken = time.perf_counter() - began
     on_card = voice != DEFAULT_VOICE or narrator.name != "CPU"  # Qwen only runs there
     return _result(sum(map(len, sounds)) / SAMPLE_RATE / taken, "times listening speed",
                    "graphics card" if on_card else "CPU", None if voice != DEFAULT_VOICE else narrator.notice)
@@ -75,9 +75,9 @@ def test_people(ollama) -> dict:
 def test_speakers(model) -> dict:
     attribute(STORY, CHARACTERS, model)  # the first time also prepares the card, which does not count
     text = "\n\n".join([STORY] * 20)
-    began = time.monotonic()
+    began = time.perf_counter()
     attribute(text, CHARACTERS, model)
-    return _result(len(text.split()) / (time.monotonic() - began), "words per second", model.device, model.trouble)
+    return _result(len(text.split()) / (time.perf_counter() - began), "words per second", model.device, model.trouble)
 
 
 def test_check(listener) -> dict:
@@ -91,9 +91,9 @@ def test_check(listener) -> dict:
         sounds.append(np.frombuffer(result.stdout, "<f4"))
     texts = [[CLIP_TEXT]] * len(sounds)
     listener.check(texts[:1], sounds[:1])
-    began = time.monotonic()
+    began = time.perf_counter()
     listener.check(texts, sounds)
-    return _result(sum(map(len, sounds)) / SAMPLE_RATE / (time.monotonic() - began), "times listening speed", listener.device)
+    return _result(sum(map(len, sounds)) / SAMPLE_RATE / (time.perf_counter() - began), "times listening speed", listener.device)
 
 
 def explain(error) -> str:
