@@ -25,12 +25,14 @@ SURE = 35  # out of 100; what Tesseract is less sure of is usually dirt or part 
 
 def read_pages(path, progress) -> list[list]:
     """The lines of every page, as (text, x0, y0, x1, y1, size), in points from the top left."""
+    folder = plain_path(download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent)
+    # Tesseract already looks for its files while it is imported. Without this it looks next to the Python program,
+    # and on Windows a letter such as ø in that path can then crash the whole app.
+    os.environ["TESSDATA_PREFIX"] = str(folder)
     try:
         import tesserocr
     except ImportError:
         raise BookError("Reading scanned pages needs one more package. Install the app again to add it.") from None
-    folder = download("eng.traineddata", LANGUAGE_URL, LANGUAGE_DIGEST, "ocr").parent
-    folder = plain_path(folder)
     os.environ["OMP_THREAD_LIMIT"] = "1"  # pages are read side by side instead
     own = threading.local()
     readers = []
