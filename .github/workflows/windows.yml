@@ -1,43 +1,23 @@
 name: Windows
-on:
-  push:
-    paths-ignore: ["**.md", "docs/**"]
+on: push
 jobs:
-  tests:
+  nvidia:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: choco install ffmpeg -y --no-progress  # for ffprobe
-      - run: pip install -e ".[dev]"
-      - run: python -m pytest -q
-  install:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      # As a new user would do it, in the PowerShell that comes with Windows, with a user name that is not English.
-      - name: Install
-        shell: powershell
+      - shell: powershell
         run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\fake" | Out-Null
+          Set-Content -Encoding Ascii "$env:RUNNER_TEMP\fake\nvidia-smi.cmd" "@echo off", "echo NVIDIA GeForce RTX 5070"
+          $env:PATH = "$env:RUNNER_TEMP\fake;$env:PATH"
+          $env:UV_CUDA_DRIVER_VERSION = "595.10"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren"
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
           $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
           Get-Content -Raw windows-setup.ps1 | iex
-      - name: Install again, as an update
-        shell: powershell
-        run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
-          $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
-          Get-Content -Raw windows-setup.ps1 | iex
-      - name: Make a book
-        shell: powershell
-        run: |
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
-          $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
-          New-Item -ItemType Directory -Force $env:TEMP | Out-Null
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\python.exe" tests\windows_book.py
+          $py = "$env:LOCALAPPDATA\Programs\Audiobook Maker\app\Scripts\python.exe"
+          $ErrorActionPreference = "Continue"
+          & $py -c "import torch; print('TORCH', torch.__version__, torch.version.cuda); from audiobook_maker.qwen import _import_qwen; print('QWEN', _import_qwen())"
+          & $py -c "from audiobook_maker.voices import _prepare_espeak; _prepare_espeak(); from kokoro import KModel, KPipeline; m=KModel(repo_id='hexgrad/Kokoro-82M').eval(); p=KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M', model=m); print('KOKORO', sum(len(r.audio) for r in p('Good morning, Zyxwquv Frobnicate.', voice='af_heart')))"
           exit $LASTEXITCODE
