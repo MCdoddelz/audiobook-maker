@@ -1,0 +1,25 @@
+name: Debug
+on: push
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -e .
+      - shell: powershell
+        run: |
+          $py = "python"
+          & $py dbg/x.py plain; "exit $LASTEXITCODE"
+          & $py dbg/x.py thread; "exit $LASTEXITCODE"
+          & $py dbg/x.py onnx; "exit $LASTEXITCODE"
+          $n = "$env:RUNNER_TEMP\S$([char]0xF8)ren"
+          New-Item -ItemType Directory -Force "$n\T" | Out-Null
+          $env:LOCALAPPDATA = $n
+          & $py dbg/x.py plain-local; "exit $LASTEXITCODE"
+          $env:TEMP = $env:TMP = "$n\T"
+          & $py dbg/x.py plain-temp; "exit $LASTEXITCODE"
+          & $py dbg/x.py onnx-temp; "exit $LASTEXITCODE"
+          exit 0
