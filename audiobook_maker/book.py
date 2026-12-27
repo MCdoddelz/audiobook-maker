@@ -40,6 +40,20 @@ class Book:
     narrator: str = ""
 
 
+COUNTED = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+IN_TITLE = re.compile(rf"""^(?P<title>.+?)\s*[(\[]\s*(?P<series>.*?)[\s,:-]*
+    (?:\#|\b(?:book|bk\.?|volume|vol\.?)\s*\#?)\s*(?P<number>{NUMBER}|{"|".join(COUNTED)})\s*[)\]]$""", re.I | re.X)
+
+
+def series_in_title(title: str) -> tuple[str, str]:
+    """The series and number of a title such as "Between Worlds (The Occupation Saga Book 1)"."""
+    found = IN_TITLE.match(title.strip())
+    if not found:
+        return "", ""
+    number = found["number"].lower()
+    return found["series"] or found["title"], str(COUNTED.index(number) + 1) if number in COUNTED else number
+
+
 def clean(text) -> str:
     return re.sub(r"\s+", " ", re.sub("[\u00ad\u200b]", "", text)).strip()
 

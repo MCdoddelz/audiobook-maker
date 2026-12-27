@@ -637,7 +637,7 @@ class Studio:
         choices = {}
         for number, person, book in self._with_ollama("fitting", book_id, people, ollama):
             choices[number] = fitting(book, person, ollama)
-        self._library.give_voices(book_id, choices)
+        self._library.give_voices(book_id, choices, chosen=self.job["kind"] == "fit")
 
     def _with_ollama(self, state, book_id, people, ollama):
         """Go through people with a free graphics card and progress on the screen, and unload Ollama at the end."""

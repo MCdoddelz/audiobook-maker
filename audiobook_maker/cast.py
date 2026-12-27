@@ -41,7 +41,8 @@ def own_voices(person) -> dict:
 def suggest(book, wanted, previous=(), series=()) -> list[int]:
     """Drop people who say nothing, choose the main characters, and give each another voice of the wanted kind.
 
-    People who were in previous, or in another book of the series, keep the voice they had there.
+    People who were in previous, or in another book of the series, keep the voice they had there. The series comes
+    first for people whose voice was given by the app ("auto") and not chosen by the user.
 
     Returns the ids of the main characters whose voice was not chosen before.
     """
@@ -54,14 +55,15 @@ def suggest(book, wanted, previous=(), series=()) -> list[int]:
     chosen = {plain(p["name"]): p for p in previous}
     kept = [chosen[plain(p["name"])] for p in cast if plain(p["name"]) in chosen]
     used |= {p["voice"] for p in kept if p["main"]}
-    known = copy_voices([p for p in cast if plain(p["name"]) not in chosen], series)
+    known = copy_voices([p for p in cast if chosen.get(plain(p["name"]), {"auto": True}).get("auto")], series)
     used |= {p["voice"] for p in cast if p["id"] in known}
     for person in cast:
         before = chosen.get(plain(person["name"]))
+        person["auto"] = not before or bool(before.get("auto"))
+        if person["id"] in known:
+            continue
         if before:
             person.update(main=before["main"], voice=before["voice"], own=own_voices(before))
-            continue
-        if person["id"] in known:
             continue
         person["main"] = person["storyteller"] or (
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
@@ -138,6 +140,15 @@ def voice_of(book, who) -> str:
     if person["main"]:
         return person["voice"] or book["voice"]
     return book.get(person["gender"]) or book["voice"]
+
+
+def same_series(one, other) -> bool:
+    """"The Tea Books" and "Tea Books series" are the same."""
+    return _series_name(one) == _series_name(other)
+
+
+def _series_name(name) -> str:
+    return re.sub(r"^the | series$", "", plain(name))
 
 
 def plain(name) -> str:

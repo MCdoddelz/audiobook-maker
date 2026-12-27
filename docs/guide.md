@@ -93,9 +93,12 @@ This needs the graphics card, and another 4.5 GB downloaded the first time.
 The **Details** tab has the cover, the series, the number in the series and the narrator. They are written in the audiobook, so that
 players such as Audiobookshelf can sort by them. Many EPUB files already name their series, and the app then fills it in.
 
-Books of the same series share voices. A new book starts with the narrator of the one before it, and when you press **Find characters**,
-people from the other books get the voice they had there. For a book whose characters you already have, use
-**Change all voices → The same as in the rest of the series**. People are recognized by name, so fix a name that changed first.
+Many titles name the series too, such as "Between Worlds (The Occupation Saga Book 1)", and a new book then gets it from there. Fill it in yourself
+when it is missing, with the same series name and the right number in every book.
+
+Books of the same series share voices, whatever you do first. The narrator, and people with the same name, follow the book before it in the series.
+Voices you chose yourself stay, and so do the voices of a finished audiobook. **Use their voices**, in the Details tab, replaces those as well.
+People are recognized by name, so fix a name that changed.
 
 ## Backup
 

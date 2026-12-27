@@ -173,7 +173,7 @@ def _book(library, archive, book_id, date):
     settings = library.settings()
     audio = found.get("audio")
     book = {"voice": settings["voice"], "female": settings["female"], "male": settings["male"], "speed": 1.0,
-            **_clean(found, {**BOOK_FIELDS, "title": _line}), "cast": cast, "chapters": chapters,
+            **_clean(found, {**BOOK_FIELDS, "title": _line}), "cast": cast, "auto": bool(found.get("auto")), "chapters": chapters,
             "own_words": _word_list(found.get("own_words") or []),
             # The audiobook itself is not in the backup, but it may still be on this computer.
             "audio": audio if isinstance(audio, str) and audio.endswith(".m4b") and Path(audio).is_file() else None,
@@ -206,7 +206,7 @@ def _chapter(found) -> dict:
 def _person(found) -> dict:
     person = {"id": int(found["id"]), "name": "", "aliases": [_line(name) for name in found.get("aliases", [])],
               "gender": "unknown", "main": False, "voice": None, **_clean(found, PERSON_FIELDS),
-              "storyteller": bool(found.get("storyteller"))}
+              "storyteller": bool(found.get("storyteller")), "auto": bool(found.get("auto"))}
     if not person["name"] or person["id"] < 1:
         raise Invalid("A character has no name.")
     own = found.get("own")

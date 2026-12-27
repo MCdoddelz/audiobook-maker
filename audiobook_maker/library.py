@@ -1,16 +1,18 @@
 """The books, text edits and settings kept between sessions."""
 import hashlib
 import itertools
+import json
 import os
 import re
 import shutil
 import threading
 import time
 import uuid
+from functools import cmp_to_key
 from pathlib import Path
 
-from .book import NUMBER, Chapter, read_book
-from .cast import VOICES, change_all, copy_voices, free_voice, give_voices, new_person, own_voices, plain, suggest, voice_of
+from .book import NUMBER, Chapter, read_book, series_in_title
+from .cast import VOICES, change_all, copy_voices, free_voice, give_voices, new_person, own_voices, same_series, suggest, voice_of
 from .describe import LONGEST, short
 from .files import load_json, patiently, save, save_json
 from .people import DEFAULT_MODEL
@@ -256,6 +258,8 @@ class Library:
         book = read_book(path, name, progress)
         chapters = [{"title": c.title, "text": "\n\n".join(c.paragraphs), "include": not c.skipped_by_default}
                     for c in book.chapters]
+        if not book.series:
+            book.series, book.number = series_in_title(book.title)
         labelled = [{**c, "speakers": [None] * len(quotes(c["text"]))} for c in chapters]
         settings = self.settings()
         book_id = uuid.uuid4().hex[:12]
@@ -271,7 +275,7 @@ class Library:
         save_json(partial / "book.json", {
             "title": book.title, "author": book.author, "series": book.series, "number": book.number,
             "narrator": book.narrator, "voice": settings["voice"], "speed": settings["speed"],
-            "female": settings["female"], "male": settings["male"], "cast": [], "chapters": labelled, "audio": None, "made_from": None})
+            "female": settings["female"], "male": settings["male"], "cast": [], "auto": True, "chapters": labelled, "audio": None, "made_from": None})
         patiently(partial.rename, self._books / book_id)
         return book_id
 
@@ -341,11 +345,23 @@ class Library:
         with self._lock:
             book = self.get(book_id)
             change(book)
+            # The date of the file does not always change on Windows when it is saved twice within 15 milliseconds.
+            self._series.pop(book_id, None)
             save_json(self.folder(book_id) / "book.json", {k: v for k, v in book.items() if k not in ("words", "sounds")})
             return book
 
     def change_book(self, book_id, changes) -> dict:
-        return self._change(book_id, lambda book: _apply(book, changes, BOOK_FIELDS))
+        def change(book):
+            _apply(book, changes, BOOK_FIELDS)
+            if {"voice", "female", "male"} & set(changes):
+                book["auto"] = False
+        with self._lock:
+            self._change(book_id, change)
+            if {"series", "number"} & set(changes):
+                self._share_voices(book_id, joined=True)
+            elif {"voice", "female", "male"} & set(changes):
+                self._share_voices(book_id)
+            return self.get(book_id)
 
     def change_chapter(self, book_id, number: int, changes) -> dict:
         def change(book):
@@ -440,7 +456,7 @@ class Library:
                 book = self.get(other)
                 self._series[other] = saved, book["title"], book["series"], book["number"]
             _, _, its_series, its_number = self._series[other]
-            if other != book_id and plain(its_series) == plain(series):
+            if other != book_id and same_series(its_series, series):
                 away = float(number) - float(its_number) if number and its_number else None
                 found.append(((away is None, away is not None and away < 0, abs(away or 0)), other))
         return [other for _, other in sorted(found, key=lambda one: one[0])]
@@ -449,12 +465,57 @@ class Library:
         """The titles of the other books in its series."""
         return [self._series[other][1] for other in self._others_in(book["series"], book["number"], book_id)]
 
-    def _series_people(self, book_id, book) -> list[list[dict]]:
-        """The characters of the other books in the series, for each book. Voices that were deleted are left out."""
+    def _series_people(self, others) -> list[list[dict]]:
+        """The characters of these books, for each book. Voices that were deleted are left out."""
         known = self.own_voices()
         return [[person for person in self.get(other)["cast"]
                  if not (person["voice"] or "").startswith(OWN) or person["voice"] in known]
-                for other in self._others_in(book["series"], book["number"], book_id)]
+                for other in others]
+
+    def _share_voices(self, book_id, joined=False):
+        """Voices that the app gave to people and narrators, and nobody chose, follow the books before in the series.
+
+        This is done for the books after this one, and for this one. A book that just joined the series also looks at
+        the ones after it. Books that were already made into an audiobook stay as they are.
+        """
+        book = self.get(book_id)
+        others = self._others_in(book["series"], book["number"], book_id)
+        age = {other: place for place, other in enumerate(reversed(self.ids()))}
+
+        def place(one, other):
+            """Less than 0 if the first of these books comes before the other."""
+            numbers = [self._series[each][3] for each in (one, other)]
+            return float(numbers[0]) - float(numbers[1]) if all(numbers) else age[one] - age[other]
+        after = sorted((other for other in others if place(other, book_id) > 0), key=cmp_to_key(place))
+        for each in (book_id, *after):
+            its = self.get(each)
+            before = self._others_in(its["series"], its["number"], each)
+            if not (each == book_id and joined):
+                before = [other for other in before if place(other, each) < 0]
+            if before and not its["audio"] and not its.get("making"):
+                self._follow(each, its, before)
+
+    def _follow(self, book_id, book, others):
+        voices = {}
+        if book.get("auto"):
+            nearest = self.get(others[0])
+            voices = {key: nearest[key] for key in ("voice", "female", "male")}
+        people = [person for person in book["cast"] if person.get("auto")]
+        old = json.dumps(people), {key: book[key] for key in voices}
+        copy_voices(people, self._series_people(others))
+        if old != (json.dumps(people), voices):
+            self._change(book_id, lambda saved: saved.update(cast=book["cast"], **voices))
+
+    def differs_from_series(self, book_id) -> bool:
+        """Whether use_series_voices would change something."""
+        book = self.get(book_id)
+        others = self._others_in(book["series"], book["number"], book_id)
+        if not others:
+            return False
+        nearest, before = self.get(others[0]), [(p["main"], p["voice"]) for p in book["cast"]]
+        copy_voices(book["cast"], self._series_people(others))
+        return (any(book[key] != nearest[key] for key in ("voice", "female", "male"))
+                or before != [(p["main"], p["voice"]) for p in book["cast"]])
 
     def use_series_voices(self, book_id) -> tuple[dict, int]:
         """Take over the voices of the series. Returns the book, and how many characters were recognized."""
@@ -466,7 +527,7 @@ class Library:
             if not others:
                 raise Invalid("There are no other books of this series in the library.")
             book.update({key: self.get(others[0])[key] for key in ("voice", "female", "male")})
-            count = len(copy_voices(book["cast"], self._series_people(book_id, book)))
+            count = len(copy_voices(book["cast"], self._series_people(others)))
         return self._change(book_id, change), count
 
     # Covers
@@ -498,8 +559,16 @@ class Library:
         """The kind of voice that main characters get."""
         return "qwen" if qwen_ready(self.settings()["device"]) else "kokoro"
 
-    def give_voices(self, book_id, choices: dict[int, list]):
-        self._change(book_id, lambda book: give_voices(book, choices))
+    def give_voices(self, book_id, choices: dict[int, list], chosen=False):
+        """chosen tells that the user asked for these voices, so they stay when the series has others."""
+        def change(book):
+            give_voices(book, choices)
+            for person in book["cast"]:
+                if chosen and person["id"] in choices:
+                    person["auto"] = False
+        with self._lock:
+            self._change(book_id, change)
+            self._share_voices(book_id)
 
     def add_person(self, book_id, details) -> dict:
         details = {"gender": "unknown", **(details if isinstance(details, dict) else {})}
@@ -510,24 +579,41 @@ class Library:
             if "name" not in person:
                 raise Invalid("Write the name of the character.")
             used = {book["voice"], book["female"], book["male"], *(p["voice"] for p in book["cast"] if p["main"])}
-            new_person(book["cast"], **person, main=True, voice=free_voice(person["gender"], used, self.main_kind()))
-        return self._change(book_id, change)
+            new_person(book["cast"], **person, main=True, voice=free_voice(person["gender"], used, self.main_kind()))["auto"] = True
+        with self._lock:
+            self._change(book_id, change)
+            self._share_voices(book_id)
+            return self.get(book_id)
 
     def change_voices(self, book_id, wanted) -> dict:
         """Switch every voice of the book to Kokoro or to Qwen."""
         if wanted not in VOICES:
             raise Invalid("Choose Kokoro or Qwen.")
-        return self._change(book_id, lambda book: change_all(book, wanted))
+        def change(book):
+            change_all(book, wanted)
+            book["auto"] = False
+            for person in book["cast"]:
+                person["auto"] = False
+        with self._lock:
+            self._change(book_id, change)
+            self._share_voices(book_id)
+            return self.get(book_id)
 
     def change_person(self, book_id, number, changes) -> dict:
         def change(book):
             person, rest = self.person(book, number), dict(changes)
+            if {"voice", "main", "prompt"} & set(rest):
+                person["auto"] = False
             own = own_voices(person)
             if "prompt" in rest:
                 person["own"] = {**own, "prompt": _prompt(rest.pop("prompt"))}
             if rest:
                 _apply(person, rest, PERSON_FIELDS)
-        return self._change(book_id, change)
+        with self._lock:
+            self._change(book_id, change)
+            if set(changes) - {"prompt"}:
+                self._share_voices(book_id)
+            return self.get(book_id)
 
     # Voices made from a prompt. A book has its own, and favorites can be used in every book.
 
@@ -652,8 +738,11 @@ class Library:
                     chapter["speakers"] = follow_edit(texts[number], chapter["text"], speakers[number])
                 else:
                     chapter["speakers"] = [None] * len(chapter["speakers"])
-            new.extend(suggest(book, self.main_kind(), previous, self._series_people(book_id, book)))
-        self._change(book_id, change)
+            new.extend(suggest(book, self.main_kind(), previous,
+                               self._series_people(self._others_in(book["series"], book["number"], book_id))))
+        with self._lock:
+            self._change(book_id, change)
+            self._share_voices(book_id)
         return new
 
     @staticmethod

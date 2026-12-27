@@ -1084,10 +1084,14 @@ async function start() {
   editField("author", () => `/books/${book.id}`, "author");
   for (const field of ["series", "number", "narrator"]) editField(field, () => `/books/${book.id}`, field, false);
   $("series").onfocus = loadSeries;
+  $("number").onchange = attempt(async () => { const { id } = book; await flush(); if (book?.id === id) drawBook(); });
   $("series").onchange = attempt(async () => {
     const { id } = book;
     await flush();
-    if (book?.id === id && book.series_books.length) await seriesVoices();
+    if (book?.id !== id) return;
+    drawBook();
+    // Voices that nobody chose were taken over already. Ask about the others.
+    if (book.series_books.length && (await api("GET", `/books/${id}/series-voices`)).differs && book?.id === id) await seriesVoices();
   });
   $("change-cover").onclick = () => $("cover-file").click();
   $("cover-file").onchange = attempt(async () => {

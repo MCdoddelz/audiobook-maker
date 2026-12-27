@@ -224,6 +224,10 @@ def create_app(library: Library, studio: Studio) -> Flask:
         library.set_cover(book_id, None)
         return jsonify(_full(library, book_id, library.get(book_id)))
 
+    @app.get("/api/books/<book_id>/series-voices")
+    def compare_with_series(book_id):
+        return jsonify(differs=library.differs_from_series(book_id))
+
     @app.post("/api/books/<book_id>/series-voices")
     def use_series_voices(book_id):
         book, count = library.use_series_voices(book_id)
