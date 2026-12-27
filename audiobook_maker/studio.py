@@ -17,20 +17,20 @@ import numpy as np
 from . import build
 from .book import Book
 from .cast import new_person, own_voices, voice_of
-from .describe import describe
+from .describe import describe, fitting
 from .estimate import Clock, estimate
 from .check import Listener, read_wav
 from .library import Invalid, Library, chapter_plan, piece_places, to_chapter
-from .people import Ollama, find_people
+from .people import Ollama, OllamaError, find_people
 from .pronounce import contains
 from .speakers import SpeakerModel, attribute
 from .speech import quotes
-from .voices import SAMPLE_RATE, Narrator, kind, reason
+from .voices import OWN, SAMPLE_RATE, Narrator, kind, reason
 
 SAMPLE_CHARS = 700
 AGAIN = 2  # how often a Qwen piece with a mistake is read again
 WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers",
-           "describing", "designing")
+           "describing", "designing", "fitting")
 VOICES_AT_ONCE = 4
 
 
@@ -485,10 +485,55 @@ class Studio:
             speakers[number] = attribute(text, people, model, lambda done, windows: progress(
                 before + len(text) * done // windows, total))
             before += len(text)
-        self._library.set_cast(book_id, people, texts, speakers)
-        self.job["seconds"] = round(time.monotonic() - began)
+        new = self._library.set_cast(book_id, people, texts, speakers)
         del model
         _free_memory()
+        if new and self._library.main_kind() == "qwen":
+            self.job["device"] = None
+            try:
+                self._fit(book_id, new, ollama)
+            except OllamaError as error:
+                raise OllamaError(f"The characters were found, but Ollama could not choose their voices. {error}") from None
+        self.job["seconds"] = round(time.monotonic() - began)
+
+    # Ready-made voices that fit the characters
+
+    def fit_voices(self, book_id):
+        """Give every main character the Qwen voice that fits best. Voices made from a description stay."""
+        with self._job_lock:
+            settings = self._library.settings()
+            if self._library.main_kind() != "qwen":
+                raise Invalid("The Qwen voices need the graphics card version of the app, and the graphics card turned on in Settings.")
+            people = [p["id"] for p in self._library.get(book_id)["cast"]
+                      if p["main"] and not p["storyteller"] and not (p["voice"] or "").startswith(OWN)]
+            if not people:
+                raise Invalid("There are no main characters to choose a voice for. Find or add them first.")
+            ollama = self._make_ollama(settings["ollama_model"])
+            if not self.busy():
+                ollama.check()
+            self._begin(book_id, "fit", "", self._fit, people, ollama)
+
+    def _fit(self, book_id, people, ollama):
+        choices = {}
+        for number, person, book in self._with_ollama("fitting", book_id, people, ollama):
+            choices[number] = fitting(book, person, ollama)
+        self._library.give_voices(book_id, choices)
+
+    def _with_ollama(self, state, book_id, people, ollama):
+        """Go through people with a free graphics card and progress on the screen, and unload Ollama at the end."""
+        with self._voice_lock:
+            self._narrator = None
+            _free_memory()
+        progress = self._progress(state)
+        try:
+            for done, number in enumerate(people):
+                progress(done, len(people))
+                book = self._library.get(book_id)
+                person = self._library.person(book, number)
+                self.job["chapter"] = person["name"]
+                yield number, person, book
+        finally:
+            ollama.unload()
 
     # Voices made from a description
 
@@ -528,21 +573,11 @@ class Studio:
         def person(number):
             return library.person(library.get(book_id), number)
 
-        if unknown:
-            with self._voice_lock:  # make room on the graphics card
-                self._narrator = None
-                _free_memory()
-            progress = self._progress("describing")
-            try:
-                for done, number in enumerate(unknown):
-                    progress(done, len(unknown))
-                    self.job["chapter"] = person(number)["name"]
-                    prompt = describe(library.get(book_id), person(number), ollama)
-                    if not prompt:
-                        raise Invalid(f"Ollama gave no description for {self.job['chapter']}. Try again, or write one yourself.")
-                    library.change_person(book_id, number, {"prompt": prompt})
-            finally:
-                ollama.unload()
+        for number, one, book in self._with_ollama("describing", book_id, unknown, ollama) if unknown else ():
+            prompt = describe(book, one, ollama)
+            if not prompt:
+                raise Invalid(f"Ollama gave no prompt for {one['name']}. Try again, or write one yourself.")
+            library.change_person(book_id, number, {"prompt": prompt})
         if kind == "describe":
             return
 

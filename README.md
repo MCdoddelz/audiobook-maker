@@ -57,7 +57,7 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 
 - **Find characters** lets Ollama list the people in the chapters you kept. A second, smaller model
   ([ModernBookNLP](https://huggingface.co/gasmichel/ModernBookNLP), 1.6 GB, downloaded the first time) then works out who says each line.
-- Every character has a voice menu. The app suggests voices for the main ones, of the same kind as the standard voice; the others start with the standard voices. **More** joins two names of the same person, or removes one.
+- Every character has a voice menu. Main characters get a Qwen voice: Ollama reads what the book says about each of them and picks the ready-made voice that fits best. The others start with the standard voices. **Change all voices → Main characters to the best fitting Qwen voices** does the same for a book whose characters you already have. Without the graphics card, main characters get Kokoro voices. **More** joins two names of the same person, or removes one.
 - **Show speakers**, in the Text tab, shows who says each line. Click a line to change it.
 - While it works, the app shows whether it uses the graphics card or the CPU.
 - Without Ollama, you can add characters yourself and click their lines.
@@ -66,8 +66,8 @@ This needs [Ollama](https://ollama.com/download/linux), a separate program that 
 
 Choose **Describe a voice…** in a character's voice menu to make a new voice for them.
 
-1. Ollama reads what the book says about the character and writes a description, such as "An old woman with a creaky voice". Change it as you like, or write your own.
-2. **Make voice** lets Qwen make a voice from the description, and then plays a line of that character. Every try is a little different, and the last six are kept.
+1. Write a prompt, such as "An old woman with a creaky voice". Or press **Add prompt**: Ollama writes one from what the book says about the character, and you can change it.
+2. **Make voice** lets Qwen make a voice from the prompt, and then plays a line of that character. Every try is a little different, and the last six are kept.
 3. **Use this voice** gives it to the character. Nothing changes before that.
 
 **Change all voices → Main characters to their own voices** does this for all main characters at once.

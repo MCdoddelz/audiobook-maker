@@ -84,7 +84,7 @@ function clock(seconds) {
   return (s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ":" + pad(s % 60);
 }
 
-const working = (id) => job && ["starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers", "describing", "designing"].includes(job.state) && (!id || job.book === id);
+const working = (id) => job && ["starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers", "describing", "designing", "fitting"].includes(job.state) && (!id || job.book === id);
 
 function fill(select, options, value) {
   const one = ([key, label]) => element("option", { value: key, textContent: label });
@@ -412,8 +412,12 @@ function drawCast() {
   all.onchange = attempt(async () => {
     const wanted = all.value;
     all.value = "";
+    if (wanted === "fit") {
+      if (await ask("Let Ollama choose the ready-made Qwen voice that fits each main character best? This replaces their voices, except the ones you made from a prompt.", "Choose voices")) await begin(`/books/${book.id}/cast/fit`);
+      return;
+    }
     if (wanted !== "own") { await change("POST", `/books/${book.id}/voices`, { kind: wanted }); return; }
-    if (await ask("Give every main character a voice of their own? Ollama describes each voice from the book, and Qwen makes it. You can change them afterwards.", "Make voices")) await begin(`/books/${book.id}/cast/voices`);
+    if (await ask("Give every main character a voice of their own? Ollama writes a prompt for each voice from the book, and Qwen makes it. You can change them afterwards.", "Make voices")) await begin(`/books/${book.id}/cast/voices`);
   });
   $("find").textContent = book.cast.length ? "Find again" : "Find characters";
   $("find").className = book.cast.length ? "" : "primary";
@@ -470,22 +474,21 @@ async function begin(path, body = {}) {
   drawBook();
 }
 
-const openOwnVoice = attempt(async (person) => {
+function openOwnVoice(person) {
   describing = person.id;
   drawCast();
-  if (!person.own.prompt && !working()) await begin(`${castPath(person)}/describe`);
-});
+}
 
 function drawOwnVoice(person) {
-  const text = element("textarea", { value: person.own.prompt, rows: 3, maxLength: 500, placeholder: "An old, tired wizard with a deep voice." });
-  text.setAttribute("aria-label", `Description of the voice of ${person.name}`);
+  const text = element("textarea", { value: person.own.prompt, rows: 3, maxLength: 500, placeholder: "Write a prompt for the voice, such as: An old, tired wizard with a deep voice. Or press Add prompt, and Ollama writes one from the book." });
+  text.setAttribute("aria-label", `Prompt for the voice of ${person.name}`);
   text.oninput = () => {
     make.disabled = Boolean(working()) || !text.value.trim();
     later({ key: `${castPath(person)}prompt`, path: castPath(person), changes: { prompt: text.value } });
   };
-  const write = element("button", { textContent: person.own.prompt ? "Write it again from the book" : "Write it from the book", disabled: Boolean(working()) });
+  const write = element("button", { textContent: person.own.prompt ? "New prompt" : "Add prompt", title: "Ollama writes a prompt from what the book says about this character", disabled: Boolean(working()) });
   write.onclick = attempt(async () => {
-    if (text.value.trim() && !(await ask("Replace this description with a new one from the book?", "Replace"))) return;
+    if (text.value.trim() && !(await ask("Replace this prompt with a new one from the book?", "Replace"))) return;
     await begin(`${castPath(person)}/describe`);
   });
   const make = element("button", { className: "primary", textContent: person.own.voices.length ? "Make another voice" : "Make voice", disabled: Boolean(working()) || !text.value.trim() });
@@ -499,7 +502,7 @@ function drawOwnVoice(person) {
       element("small", { textContent: made.prompt, title: made.prompt }), listenButton(made.voice, person.id), use);
   });
   return element("li", { className: "own" }, text,
-    element("div", { className: "row" }, element("small", { textContent: "Describe age, sex, accent, pitch and way of speaking. The same description gives a new voice each time." }), close, write, make),
+    element("div", { className: "row" }, element("small", { textContent: "Describe age, sex, accent, pitch and way of speaking. The same prompt gives a new voice each time." }), close, write, make),
     element("ul", {}, ...versions));
 }
 
@@ -660,7 +663,8 @@ function drawJob() {
   $("job-text").textContent = {
     checking: `Listening for mistakes${left}`,
     repairing: `Reading ${job.total} ${job.total === 1 ? "sentence" : "sentences"} with a mistake again${left}`,
-    describing: `Describing the voice of ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${left}`,
+    fitting: `Choosing a voice for ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${left}`,
+    describing: `Writing a prompt for the voice of ${job.chapter}${job.total > 1 ? `, ${job.done + 1} of ${job.total}` : ""}${left}`,
     designing: `Making ${job.total > 1 ? `${job.total} voices` : "the voice"}${left}. The first time, this downloads 4.5 GB…`,
     starting: job.kind === "cast" ? "Starting Ollama…" : job.qwen ? "Starting the voices. The first time, Qwen downloads 4.5 GB…" : "Starting the voice…",
     people: `Reading the book to find the characters${place}${left}`,
@@ -671,7 +675,7 @@ function drawJob() {
   }[job.state];
   if (ending === job.kind) $("job-text").textContent = "Stopping…";
   else if (ending === "pause") $("job-text").textContent = "Finishing the current sentences, then pausing…";
-  if (["starting", "loading"].includes(job.state) || job.total === 1 && ["describing", "designing"].includes(job.state)) $("job-bar").removeAttribute("value");
+  if (["starting", "loading"].includes(job.state) || job.total === 1 && ["describing", "designing", "fitting"].includes(job.state)) $("job-bar").removeAttribute("value");
   else $("job-bar").value = share;
 }
 

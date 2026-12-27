@@ -38,8 +38,12 @@ def own_voices(person) -> dict:
     return person.get("own") or {"prompt": "", "voices": []}
 
 
-def suggest(book, previous=()):
-    """Drop people who say nothing, choose the main characters, and give each a voice of their own."""
+def suggest(book, wanted, previous=()) -> list[int]:
+    """Drop people who say nothing, choose the main characters, and give each another voice of the wanted kind.
+
+    Returns the ids of the main characters whose voice was not chosen before.
+    """
+    new = []
     lines = lines_by_speaker(book["chapters"])
     talking = [c for c in book["chapters"] if any(c["speakers"])]
     chapters = Counter(who for c in talking for who in {w for w in c["speakers"] if w})
@@ -57,14 +61,26 @@ def suggest(book, previous=()):
             lines[person["id"]] >= MAIN_SHARE * sum(lines.values())
             and chapters[person["id"]] >= min(MAIN_CHAPTERS, math.ceil(len(talking) / 4)))
         if person["main"] and not person["storyteller"]:
-            person["voice"] = free_voice(book, person["gender"], used)
+            person["voice"] = free_voice(person["gender"], used, wanted)
             used.add(person["voice"])
+            new.append(person["id"])
     book["cast"] = cast
+    return new
 
 
-def free_voice(book, gender, used) -> str | None:
-    """The best voice nobody uses yet, of the same kind as the standard voice. None means the narrator's voice."""
-    return _free(kind(book[gender]), gender, used) if gender in BEST else None
+def free_voice(gender, used, wanted) -> str | None:
+    """The best voice of this kind that nobody uses yet. None means the narrator's voice."""
+    return _free(wanted, gender, used) if gender in BEST else None
+
+
+def give_voices(book, choices: dict[int, list]):
+    """Give people the first of their choices that nobody else has. choices are voices for each id, the best first."""
+    used = Counter([book["voice"], book["female"], book["male"],
+                    *(p["voice"] for p in book["cast"] if p["main"] and p["id"] not in choices)])
+    for person in book["cast"]:  # those who say most come first
+        if fits := choices.get(person["id"]):
+            person["voice"] = min(fits, key=lambda voice: used[voice])
+            used[person["voice"]] += 1
 
 
 def _free(wanted, gender, used):

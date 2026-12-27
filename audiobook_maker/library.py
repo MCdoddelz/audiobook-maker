@@ -9,13 +9,13 @@ import uuid
 from pathlib import Path
 
 from .book import Chapter, read_book
-from .cast import VOICES, change_all, free_voice, new_person, own_voices, suggest, voice_of
+from .cast import VOICES, change_all, free_voice, give_voices, new_person, own_voices, suggest, voice_of
 from .describe import LONGEST
 from .people import DEFAULT_MODEL
 from .pieces import plan, sentences
 from .pronounce import contains, plain_number, pronounce
 from .speech import NARRATOR, follow_edit, quotes
-from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder, own_clip
+from .voices import DEFAULT_VOICE, ENGLISH_VOICES, OWN, QWEN_VOICES, data_folder, own_clip, qwen_ready
 
 DEFAULTS = {"voice": DEFAULT_VOICE, "female": "af_sarah", "male": "am_puck", "ollama_model": DEFAULT_MODEL, "speed": 1.0, "device": "auto", "mp3": False, "check": False,
             "keep_speech": True, "output_folder": "~/Audiobooks"}
@@ -316,6 +316,13 @@ class Library:
             raise Invalid("That character is no longer in the list.")
         return person
 
+    def main_kind(self) -> str:
+        """The kind of voice that main characters get."""
+        return "qwen" if qwen_ready(self.settings()["device"]) else "kokoro"
+
+    def give_voices(self, book_id, choices: dict[int, list]):
+        self._change(book_id, lambda book: give_voices(book, choices))
+
     def add_person(self, book_id, details) -> dict:
         details = {"gender": "unknown", **(details if isinstance(details, dict) else {})}
 
@@ -325,7 +332,7 @@ class Library:
             if "name" not in person:
                 raise Invalid("Write the name of the character.")
             used = {book["voice"], book["female"], book["male"], *(p["voice"] for p in book["cast"] if p["main"])}
-            new_person(book["cast"], **person, main=True, voice=free_voice(book, person["gender"], used))
+            new_person(book["cast"], **person, main=True, voice=free_voice(person["gender"], used, self.main_kind()))
         return self._change(book_id, change)
 
     def change_voices(self, book_id, wanted) -> dict:
@@ -392,8 +399,13 @@ class Library:
             speakers[quote] = who
         return self._change(book_id, change)
 
-    def set_cast(self, book_id, people, texts: dict[int, str], speakers: dict[int, list]) -> dict:
-        """Store the characters that were found. The text may have been edited in the meantime."""
+    def set_cast(self, book_id, people, texts: dict[int, str], speakers: dict[int, list]) -> list[int]:
+        """Store the characters that were found. The text may have been edited in the meantime.
+
+        Returns the ids of the main characters whose voice was not chosen before.
+        """
+        new = []
+
         def change(book):
             previous, book["cast"] = book["cast"], people
             for number, chapter in enumerate(book["chapters"]):
@@ -401,8 +413,9 @@ class Library:
                     chapter["speakers"] = follow_edit(texts[number], chapter["text"], speakers[number])
                 else:
                     chapter["speakers"] = [None] * len(chapter["speakers"])
-            suggest(book, previous)
-        return self._change(book_id, change)
+            new.extend(suggest(book, self.main_kind(), previous))
+        self._change(book_id, change)
+        return new
 
     @staticmethod
     def chapter(chapters, number):

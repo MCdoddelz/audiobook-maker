@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from audiobook_maker import qwen, voices
-from audiobook_maker.cast import change_all
-from audiobook_maker.describe import PASSAGE, PASSAGES, lines, passages
+from audiobook_maker.cast import change_all, give_voices
+from audiobook_maker.describe import PASSAGE, PASSAGES, SOUNDS, lines, passages
 from audiobook_maker.library import OWN_VOICES, Library
 from audiobook_maker.studio import Studio
 from audiobook_maker.web import create_app
@@ -32,6 +32,8 @@ class Ollama:
 
     def ask(self, instructions, text, shape):
         self.seen.append(text)
+        if "voices" in shape["properties"]:
+            return {"clues": "", "voices": ["walter", "edith", "sam"]}
         return {"clues": "", "description": "An old woman\n with a creaky voice."}
 
     def unload(self):
@@ -167,3 +169,30 @@ def test_the_engine_designs_and_makes_room_again():
     assert made._designer
     made.speak_many([("One piece to hear.", "own_a_b")] * 2, 1)
     assert made._designer is None
+
+
+def test_main_characters_get_the_qwen_voice_that_fits(web, book, monkeypatch):
+    assert "graphics card version" in web.post(f"{book}/cast/fit").json["error"]
+    monkeypatch.setattr("audiobook_maker.library.qwen_ready", lambda device: device != "cpu")
+    run(web, f"{book}/cast/1/voice", {"prompt": "A sly witch."})
+    assert run(web, f"{book}/cast/fit")["state"] == "done"
+    assert [person(web, book, n)["voice"] for n in (1, 2)] == ["qwen_edith", "qwen_walter"]  # only voices of their gender
+    assert "- rose:" in Ollama.seen[0] and "- walter:" not in Ollama.seen[0]
+
+    own = person(web, book)["own"]["voices"][0]["voice"]
+    web.patch(f"{book}/cast/1", json={"voice": own})
+    run(web, f"{book}/cast/fit")
+    assert person(web, book)["voice"] == own
+    added = web.post(f"{book}/cast", json={"name": "Anna", "gender": "female"}).json["cast"][-1]
+    assert voices.kind(added["voice"]) == "qwen"
+
+
+def test_nobody_shares_a_voice_if_another_one_fits():
+    book = {"voice": "qwen_arthur", "female": "af_sarah", "male": "am_puck",
+            "cast": [{"id": n, "main": True, "voice": None} for n in range(4)]}
+    give_voices(book, {n: ["qwen_arthur", "qwen_james", "qwen_leo"] for n in range(4)})
+    assert [p["voice"] for p in book["cast"]] == ["qwen_james", "qwen_leo", "qwen_arthur", "qwen_james"]
+
+
+def test_every_qwen_voice_is_described():
+    assert list(SOUNDS) == list(voices.QWEN_VOICES)

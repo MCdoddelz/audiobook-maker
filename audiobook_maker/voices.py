@@ -10,6 +10,7 @@ import os
 import sys
 import urllib.request
 import warnings
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +49,11 @@ class VoiceError(Exception):
 
 def kind(voice) -> str:
     return "qwen" if voice in QWEN_VOICES or voice.startswith(OWN) else "kokoro"
+
+
+def qwen_ready(device) -> bool:
+    """Whether the Qwen voices can be used with this setting."""
+    return device != "cpu" and find_spec("qwen_tts") is not None
 
 
 def label(voice) -> str:

@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pytest
 
-from audiobook_maker import people
+from audiobook_maker import people, voices
 from audiobook_maker.library import Library
 from audiobook_maker.pieces import plan
 from audiobook_maker.speakers import attribute, find_mentions
@@ -127,7 +127,9 @@ def web(tmp_path, monkeypatch):
     monkeypatch.setattr(Narrator, "spoken", [])
     library = Library(tmp_path / "data")
     library.change_settings({"output_folder": str(tmp_path / "out")})
-    client = create_app(library, Studio(library, Narrator, Ollama, Nearest)).test_client()
+    studio = Studio(library, Narrator, Ollama, Nearest)
+    client = create_app(library, studio).test_client()
+    client.studio = studio
     book = io.BytesIO(make_epub(tmp_path / "b.epub", {"O/a b.xhtml": BOOK}).read_bytes())
     client.book = "/api/books/" + client.post("/api/books", data={"book": (book, "b.epub")}).json["id"]
     client.library = library
@@ -207,3 +209,34 @@ def test_ollama_problems_are_explained(monkeypatch):
     monkeypatch.setattr(people.Ollama, "models", lambda self: ["other:latest"])
     with pytest.raises(people.OllamaError, match="ollama pull"):
         people.Ollama().check()
+
+
+def test_found_characters_get_fitting_voices(web, monkeypatch):
+    monkeypatch.setattr("audiobook_maker.library.qwen_ready", lambda device: True)
+    fits = {"Miss Reed": ["victoria"], "Tom": ["sam", "leo"], "the landlady": ["edith"]}
+
+    def ask(self, instructions, text, shape):
+        if "voices" in shape["properties"]:
+            return {"clues": "", "voices": next(v for name, v in fits.items() if f"Character: {name}" in text)}
+        return Ollama.ask(self, instructions, text, shape)
+    monkeypatch.setattr(web.studio, "_make_ollama",
+                        lambda model: type("Fitting", (Ollama,), {"ask": ask})(model))
+    web.post(f"{web.book}/cast/find")
+    assert finish(web)["state"] == "done"
+    assert [p["voice"] for p in web.get(web.book).json["cast"]] == ["qwen_victoria", "qwen_sam", "qwen_edith"]
+
+    # A problem with choosing does not lose the characters.
+    book = web.get(web.book).json
+    for one in book["cast"]:
+        web.delete(f"{web.book}/cast/{one['id']}")
+
+    def broken(self, instructions, text, shape):
+        if "voices" in shape["properties"]:
+            raise people.OllamaError("Gone.")
+        return Ollama.ask(self, instructions, text, shape)
+    monkeypatch.setattr(web.studio, "_make_ollama",
+                        lambda model: type("Broken", (Ollama,), {"ask": broken})(model))
+    web.post(f"{web.book}/cast/find")
+    job = finish(web)
+    assert job["state"] == "failed" and "were found" in job["error"]
+    assert [voices.kind(p["voice"]) for p in web.get(web.book).json["cast"]] == ["qwen"] * 3

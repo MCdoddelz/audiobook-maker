@@ -1,7 +1,8 @@
-"""Let the local AI model describe the voice of a character, from what the book says about them."""
+"""Let the local AI model choose or describe the voice of a character, from what the book says about them."""
 import re
 
-from .people import GENERAL, TEXT, _object
+from .cast import QWEN
+from .people import GENERAL, TEXT, _array, _object
 from .speech import quotes
 
 LONGEST = 500  # characters of a description
@@ -33,6 +34,33 @@ Where the book does not tell, choose what fits the character and sets the voice 
 Example: "An elderly Scottish man with a deep, rough voice. He speaks slowly and sounds tired but kind."
 """
 VOICE = _object(clues=TEXT, description=TEXT)
+
+SOUNDS = {
+    "qwen_rose": "British woman in her thirties, warm and friendly",
+    "qwen_grace": "American woman in her thirties, calm, clear and gentle",
+    "qwen_maeve": "Irish woman in her thirties, soft and melodic",
+    "qwen_nora": "American woman in her forties, low, smoky, confident and dry",
+    "qwen_lily": "American woman in her early twenties, light and lively",
+    "qwen_victoria": "upper-class British woman in her fifties, crisp, commanding and stern",
+    "qwen_edith": "British woman of seventy-five, soft, raspy, kind and slow",
+    "qwen_ivy": "girl of ten, high, curious and playful",
+    "qwen_arthur": "British man in his forties, calm and thoughtful",
+    "qwen_james": "American man in his forties, warm, rich and friendly",
+    "qwen_callum": "Scottish man in his thirties, lively and warm",
+    "qwen_leo": "American man of twenty-two, light and energetic",
+    "qwen_edmund": "upper-class British man in his fifties, refined, precise and aloof",
+    "qwen_victor": "man in his fifties, very deep, gravelly and menacing, for villains and hard men",
+    "qwen_walter": "American man of seventy-five, weathered, hoarse, slow and kind",
+    "qwen_sam": "boy of ten, high and lively",
+}
+CHOICES = 4
+CHOOSE = """You choose the voices for an audiobook. From passages of a novel, decide which of the voices on the list fit one character.
+
+- clues: in at most 40 words, what the passages tell about this character's age, origin, temper and way of speaking. Passages also describe other people, so make sure who is meant.
+- voices: the four voices that fit best, the best one first.
+
+Age matters most: a child gets a child's voice, an old person an old voice, and an adult never a child's voice. Temper comes next, and then the accent. In a novel set in Britain, prefer British voices over American ones if the age and temper fit. Judge animals and creatures by their temper, as if they were people.
+"""
 
 
 def _spread(items, count):
@@ -68,12 +96,24 @@ def lines(book, person) -> list[str]:
     return [line[:LINE] for line in _spread([line for line in said if len(line) > 40] or said, LINES)]
 
 
-def describe(book, person, ollama) -> str:
-    """One or two sentences about how this character sounds."""
+def _about(book, person) -> str:
     about = "\n".join(f"- {text}" for text in passages(book, person)) or "- none"
     says = "\n".join(f"- {text}" for text in lines(book, person)) or "- none"
     names = ", ".join([person["name"], *person["aliases"][:4]])
-    answer = ollama.ask(INSTRUCTIONS, f"Novel: {book['title']}, by {book['author']}\n"
-                                      f"Character: {names} ({person['gender']})\n\n"
-                                      f"Passages that name the character:\n{about}\n\nThe character says:\n{says}", VOICE)
+    return (f"Novel: {book['title']}, by {book['author']}\nCharacter: {names} ({person['gender']})\n\n"
+            f"Passages that name the character:\n{about}\n\nThe character says:\n{says}")
+
+
+def fitting(book, person, ollama) -> list[str]:
+    """The ready-made Qwen voices that fit this character, the best one first."""
+    voices = {voice.removeprefix("qwen_"): voice for voice in QWEN.get(person["gender"]) or SOUNDS}
+    listed = "\n".join(f"- {name}: {SOUNDS[voice]}" for name, voice in voices.items())
+    answer = ollama.ask(CHOOSE, f"{_about(book, person)}\n\nVoices:\n{listed}",
+                        _object(clues=TEXT, voices=_array({"type": "string", "enum": list(voices)})))
+    return list(dict.fromkeys(voices[name] for name in answer.get("voices", []) if name in voices))[:CHOICES]
+
+
+def describe(book, person, ollama) -> str:
+    """One or two sentences about how this character sounds."""
+    answer = ollama.ask(INSTRUCTIONS, _about(book, person), VOICE)
     return " ".join(answer.get("description", "").split())[:LONGEST]

@@ -136,7 +136,7 @@ def test_switch_all_voices():
     chosen = [book["voice"], book["female"], book["male"], *(p["voice"] for p in book["cast"][:2])]
     assert len(set(chosen)) == 5 and book["male"] == "qwen_james" and book["cast"][2]["voice"] is None
     assert [voice in VOICES["qwen"]["male"] for voice in chosen] == [True, False, True, False, True]
-    assert free_voice(book, "male", set(chosen)) in VOICES["qwen"]["male"]
+    assert free_voice("male", set(chosen), "qwen") in VOICES["qwen"]["male"]
     change_all(book, "kokoro")
     assert {voices.kind(book[key]) for key in ("voice", "female", "male")} == {"kokoro"}
 

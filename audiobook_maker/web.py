@@ -258,6 +258,11 @@ def create_app(library: Library, studio: Studio) -> Flask:
         studio.make_voice(book_id, person, request.get_json().get("prompt"))
         return "", 204
 
+    @app.post("/api/books/<book_id>/cast/fit")
+    def fit_voices(book_id):
+        studio.fit_voices(book_id)
+        return "", 204
+
     @app.post("/api/books/<book_id>/cast/voices")
     def make_voices(book_id):
         studio.make_voices(book_id)
