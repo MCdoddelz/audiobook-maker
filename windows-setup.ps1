@@ -12,8 +12,8 @@
     $spacyModel = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
     function Run($what) {
-        # Not named $args: PowerShell keeps that for itself.
         $program, $rest = $what
+        $rest = @($rest)  # one argument has to stay a list
         & $program @rest
         if ($LASTEXITCODE) { throw "This step failed: $(Split-Path -Leaf $program) $($rest[0..1] -join ' ')" }
     }
