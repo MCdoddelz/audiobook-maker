@@ -61,6 +61,7 @@ class Ollama:
         host = host.replace("0.0.0.0", "127.0.0.1")
         self._address = host if "://" in host else f"http://{host}"
         self.model = model
+        self.speed = None  # tokens per second, in the last answer
 
     def _call(self, path, body=None, timeout=900):
         data = None if body is None else json.dumps(body).encode()
@@ -92,7 +93,10 @@ class Ollama:
                 "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": text}],
                 "options": {"num_ctx": CONTEXT, "num_predict": 2000, "temperature": 0}}
         for attempt in range(2):
-            answer = self._call("/api/chat", body)["message"]["content"]
+            reply = self._call("/api/chat", body)
+            if reply.get("eval_duration"):  # in nanoseconds
+                self.speed = reply["eval_count"] / reply["eval_duration"] * 1e9
+            answer = reply["message"]["content"]
             try:
                 return json.loads(answer)
             except ValueError:  # cut off in the middle

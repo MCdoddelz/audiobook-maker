@@ -88,7 +88,7 @@ function clock(seconds) {
   return (s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ":" + pad(s % 60);
 }
 
-const working = (id) => job && ["starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers", "describing", "designing", "fitting"].includes(job.state) && (!id || job.book === id);
+const working = (id) => job && ["starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers", "describing", "designing", "fitting", "testing"].includes(job.state) && (!id || job.book === id);
 
 function fill(select, options, value) {
   const one = ([key, label]) => element("option", { value: key, textContent: label });
@@ -936,6 +936,8 @@ async function poll() {
     engine = state.engine;
     $("engine").textContent = engine.name ? `Now using the ${engine.name}` : "";
     if (!working()) ending = "";
+    if (!$("settings").hidden && (before?.state !== job?.state || before?.chapter !== job?.chapter || before?.id !== job?.id)) await loadTests();
+    drawTests();
     tellEnded(state.ended);
     drawPower(state.power);
     const queued = queue.join() !== state.queue.join();
@@ -1010,6 +1012,62 @@ const showSettings = attempt(async () => {
     if (field.type === "checkbox") field.checked = value; else field.value = value;
   }
   $("folder-error").textContent = "";
+  await loadTests();
+});
+
+const TESTS = [["kokoro", "Kokoro voices"], ["qwen", "Qwen voices"], ["people", "Finding the characters, with Ollama"],
+  ["speakers", "Finding who says each line"], ["check", "Checking for mistakes"]];
+const testing = () => working() && job.kind === "test";
+let tests = null;
+
+function testResult({ error, speed, unit, device, trouble }) {
+  if (error) return `Did not work: ${error}`;
+  const why = trouble && !/^The graphics card/.test(trouble) ? `The graphics card could not be used: ${trouble}` : trouble;
+  return `${speed.toLocaleString("en")} ${unit}${device ? `, on the ${device}` : ""}${why ? `. ${why}` : ""}`;
+}
+
+const testedAt = ({ when, version }) => `Tested ${new Date(when * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, version ${version}`;
+
+function drawTests() {
+  if (!tests || $("settings").hidden) return;
+  $("version").textContent = `Audiobook Maker ${tests.version}`;
+  const { computer, results } = tests;
+  $("computer").textContent = computer ? `${computer.card || "No graphics card that the app can use"}. ${computer.threads} processor threads. ${computer.system}` : "";
+  $("tests").replaceChildren(...TESTS.map(([part, name]) => {
+    const found = results[part], now = testing() && job.chapter === part;
+    const text = element("span", {}, name);
+    if (now) text.append(element("small", { textContent: "Testing…" }));
+    else if (found) {
+      text.append(element("small", { textContent: testResult(found), className: found.error || found.trouble ? "bad" : "" }),
+        element("small", { textContent: testedAt(found) }));
+    } else text.append(element("small", { textContent: "Not tested yet" }));
+    const button = element("button", { textContent: "Test", onclick: () => runTests(part) });
+    button.setAttribute("aria-label", `Test: ${name}`);
+    return element("div", { className: "line" }, text, once("task", button, working));
+  }));
+  const all = $("test-all");
+  all.textContent = !testing() ? "Test all" : ending === "test" ? "Stopping…" : "Stop";
+  all.disabled = testing() ? ending === "test" : Boolean(blocked("task"));
+}
+
+const loadTests = attempt(async () => { tests = await api("GET", "/tests"); drawTests(); });
+
+const runTests = attempt(async (part) => {
+  if (testing()) {
+    ending = "test";
+    await api("POST", "/stop");
+  } else {
+    await api("POST", "/tests", { part });
+    ({ job } = await api("GET", "/state"));
+  }
+  drawTests();
+});
+
+const copyReport = attempt(async () => {
+  const { computer, results } = tests;
+  await navigator.clipboard.writeText([$("version").textContent, $("computer").textContent,
+    ...TESTS.map(([part, name]) => `${name}: ${results[part] ? `${testResult(results[part])} (${testedAt(results[part])})` : "not tested"}`)].filter(Boolean).join("\n"));
+  tell(computer ? "Copied. Paste it where you ask for help." : "Copied. Test the parts first to include their speed.");
 });
 
 async function saveSetting({ target }) {
@@ -1102,6 +1160,8 @@ async function start() {
   });
   $("original-cover").onclick = () => change("DELETE", `/books/${book.id}/cover`);
   $("series-voices").onclick = seriesVoices;
+  $("test-all").onclick = () => runTests(null);
+  $("copy-report").onclick = copyReport;
   $("restore-backup").onclick = () => $("backup-file").click();
   $("backup-file").onchange = async () => {
     const [file] = $("backup-file").files;

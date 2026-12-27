@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build, ffmpeg
+from . import __version__, build, ffmpeg, speedtest
 from .book import Book
 from .cast import new_person, own_voices, voice_of
 from .describe import describe, fitting
@@ -28,12 +28,12 @@ from .power import PowerError, turn_off
 from .pronounce import contains
 from .speakers import SpeakerModel, attribute
 from .speech import quotes
-from .voices import OWN, SAMPLE_RATE, Narrator, kind, reason
+from .voices import DEFAULT_VOICE, OWN, SAMPLE_RATE, Narrator, kind, reason
 
 SAMPLE_CHARS = 700
 AGAIN = 2  # how often a Qwen piece with a mistake is read again
 WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers",
-           "describing", "designing", "fitting")
+           "describing", "designing", "fitting", "testing")
 VOICES_AT_ONCE = 4
 STEPS = ("people", "fitting", "describing", "designing")  # these go in a few long steps
 TIME_TO_CANCEL = 60  # seconds before the computer turns off
@@ -615,6 +615,44 @@ class Studio:
             except OllamaError as error:
                 raise OllamaError(f"The characters were found, but Ollama could not choose their voices. {error}") from None
         self.job["seconds"] = round(time.monotonic() - began)
+
+    # Speed tests for the Settings page
+
+    def test_speed(self, part=None):
+        """Test one part, or all of them."""
+        if part is not None and part not in speedtest.PARTS:
+            raise Invalid("There is no such test.")
+        with self._job_lock:
+            self._begin(None, "test", "", self._test, [part] if part else speedtest.PARTS)
+
+    def _test(self, _, parts):
+        for number, part in enumerate(parts):
+            if self._stop.is_set():
+                raise _Stopped
+            self.job.update(state="testing", chapter=part, done=number, total=len(parts))
+            with self._voice_lock:  # each test starts afresh, with a free graphics card
+                self._narrator = None
+            _free_memory()
+            try:
+                found = self._test_part(part)
+            except Exception as error:
+                found = {"error": speedtest.explain(error)}
+            self._library.remember_speed_test(**{part: {**found, "when": time.time(), "version": __version__}})
+        self._library.remember_speed_test(computer=speedtest.computer())
+
+    def _test_part(self, part) -> dict:
+        settings = self._library.settings()
+        if part == "people":
+            return speedtest.test_people(self._make_ollama(settings["ollama_model"]))
+        if part == "speakers":
+            return speedtest.test_speakers(self._make_speakers(settings["device"]))
+        if part == "check":
+            return speedtest.test_check(self._make_listener(settings["device"]))
+        with self._voice_lock:
+            try:
+                return speedtest.test_voice(self._get_narrator(), DEFAULT_VOICE if part == "kokoro" else "qwen_rose")
+            finally:
+                self._narrator = None
 
     # Ready-made voices that fit the characters
 

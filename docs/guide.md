@@ -165,5 +165,9 @@ If a run stops, repeat the same command and it continues where it was.
 
 ## When the graphics card is not used
 
+**Version and speed**, at the bottom of Settings, shows the version of the app. Press **Test all**, or **Test** next to one part, to see how fast
+each part runs and whether it uses the graphics card or the CPU. If a part should use the card but cannot, the reason is shown in red.
+**Copy report** copies all of it, for when you ask for help. A test cannot run while the app works on a book.
+
 For Kokoro voices, the program prints the reason and carries on with the CPU. Qwen is far too slow there, so it stops with an error. Use `--device gpu` to stop with an error instead.
 If the whole program crashes, which a driver fault can cause, run the same command with `--device cpu`; finished parts are kept.

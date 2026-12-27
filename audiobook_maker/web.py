@@ -17,6 +17,7 @@ from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import BaseWSGIServer, make_server
 
+from . import __version__
 from .backup import make_backup, restore
 from .book import BookError
 from .cast import BEST, QWEN, RECOMMENDED, own_voices
@@ -159,6 +160,16 @@ def create_app(library: Library, studio: Studio) -> Flask:
     @app.patch("/api/settings")
     def change_settings():
         return jsonify(library.change_settings(request.get_json()))
+
+    @app.get("/api/tests")
+    def speed_tests():
+        found = library.speed_tests()
+        return jsonify(version=__version__, computer=found.pop("computer", None), results=found)
+
+    @app.post("/api/tests")
+    def test_speed():
+        studio.test_speed(request.get_json().get("part"))
+        return "", 204
 
     @app.get("/api/books")
     def books():

@@ -186,6 +186,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .settings input[name=output_folder], .settings select { width: 330px; flex: none; }
 .settings .line { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 18px; }
 .settings .line + .line { border-top: 1px solid var(--row-line); }
+.settings #tests { border-top: 1px solid var(--row-line); }
 .settings .line > span { flex: 1; } .settings .line > :not(span) { flex: none; }
 #more { width: 96px; }
 .next { margin-top: 32px; }

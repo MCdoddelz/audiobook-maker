@@ -251,6 +251,13 @@ class Library:
             times[state] = [*times.get(state, []), round(max(seconds, 0.1), 1)][-2:]
             save_json(self.root / "steps.json", times)
 
+    def speed_tests(self) -> dict:
+        return load_json(self.root / "tests.json", {})
+
+    def remember_speed_test(self, **found):
+        with self._lock:
+            save_json(self.root / "tests.json", {**self.speed_tests(), **found})
+
     # Books
 
     def add(self, path: Path, name: str = "", progress=lambda done, total: None) -> str:

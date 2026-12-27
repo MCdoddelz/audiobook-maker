@@ -93,6 +93,13 @@ try:
     assert audio.stat().st_size > 100_000
     make(book)  # replaces the first one
 
+    ask("POST", "/tests", {"part": "kokoro"})
+    while ask("GET", "/state")["job"]["state"] in ("starting", "testing"):
+        time.sleep(0.5)
+    tests = ask("GET", "/tests")
+    print("Speed test:", tests)
+    assert tests["results"]["kokoro"]["speed"] > 0
+
     scan = ask("POST", "/books", file=("scan.pdf", scanned_book()))["id"]
     text = ask("GET", f"/books/{scan}/chapters/0")["text"]
     print("Scanned:", text)

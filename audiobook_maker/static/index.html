@@ -165,6 +165,12 @@
     <label><span>Keep speech for quick changes<small>After an edit, only the changed sentences are read again. Uses about 170 MB per hour of audio.</small></span><input type="checkbox" name="keep_speech"></label>
     <label><span>Message when an audiobook is ready<small>Shown by your browser, also when you are in another window. Keep this page open in a tab.</small></span><input type="checkbox" name="notify"></label>
   </form>
+  <h2 class="next">Version and speed</h2>
+  <div class="panel settings">
+    <div class="line"><span><span id="version"></span><small id="computer"></small></span><button id="copy-report">Copy report</button></div>
+    <div class="line"><span>Test how fast each part runs<small>Also shows whether it uses the graphics card. A part that you have not used yet is downloaded first, up to 4.5 GB.</small></span><button id="test-all">Test all</button></div>
+    <div id="tests"></div>
+  </div>
   <h2 class="next">Backup</h2>
   <div class="panel settings">
     <div class="line"><span>Save a backup<small>One file with your books, changes, characters, own voices, pronunciation and settings. Finished audiobooks are not in it.</small></span><a class="button" id="backup" href="/api/backup" download>Save backup</a></div>

@@ -58,6 +58,10 @@ class Listener:
         self._model = WhisperForConditionalGeneration.from_pretrained(name, dtype=self._type).to(self._device).eval()
         self._options = {} if name.endswith(".en") else {"language": "en", "task": "transcribe"}
 
+    @property
+    def device(self) -> str:
+        return "CPU" if self._device == "cpu" else "graphics card"
+
     def hear(self, sounds) -> list[str]:
         """Write down what is said in each sound of 24 kHz."""
         from scipy.signal import resample_poly
