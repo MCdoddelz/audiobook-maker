@@ -135,7 +135,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 /* Characters */
 #cast .row { padding: 10px 14px; border-bottom: 1px solid var(--border); }
-#people li { display: grid; grid-template-columns: minmax(150px, 1fr) 76px 122px 260px 84px 90px; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--row-line); }
+#people li { display: grid; grid-template-columns: 18px minmax(150px, 1fr) 76px 122px 260px 84px 90px; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--row-line); }
 #people li:last-child { border-bottom: 0; }
 #people small { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #people div { min-width: 0; }
@@ -206,10 +206,10 @@ dialog .row { margin-top: 20px; }
   .list a { grid-template-columns: 48px 1fr; } .list a > :nth-child(n+3) { grid-column: 2; }
   .head, .voice { flex-wrap: wrap; } .names { flex-basis: 200px; }
   .work { grid-template-columns: 1fr; height: auto; } .chapters { max-height: 260px; } #text { min-height: 60vh; }
-  #people li { grid-template-columns: 1fr 1fr; } #people li > div { grid-column: 1 / -1; } #people li > span:empty { display: none; }
+  #people li { position: relative; grid-template-columns: 1fr 1fr; padding-left: 46px; } #people li > input[type=checkbox] { position: absolute; left: 14px; top: 14px; } #people li > div { grid-column: 1 / -1; } #people li > span:empty { display: none; }
   #cast .row { flex-wrap: wrap; } #cast .row > :first-child { flex-basis: 100%; }
   .editor .row { flex-wrap: wrap; } .editor .row > :first-child { flex-basis: 100%; }
-  #people .own-voices li, .own-voices li { grid-template-columns: 1fr 1fr; }
+  #people .own-voices li, .own-voices li { grid-template-columns: 1fr 1fr; } #people .own-voices li { padding-left: 0; }
   #word-list li, #mistake-list li { grid-template-columns: 1fr 1fr; } #mistake-list li > div { grid-column: 1 / -1; }
   .details, .fields label, #same-series { flex-wrap: wrap; } .fields { flex-basis: 260px; } .fields input { width: 100%; }
   .settings label { flex-wrap: wrap; } .settings input[name=output_folder], .settings select { width: 100%; }

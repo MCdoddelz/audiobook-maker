@@ -241,3 +241,40 @@ def test_nobody_shares_a_voice_if_another_one_fits():
 
 def test_every_qwen_voice_is_described():
     assert list(SOUNDS) == list(voices.QWEN_VOICES)
+
+
+def test_chosen_characters_get_voices_also_when_they_are_not_main(web, book, monkeypatch):
+    monkeypatch.setattr("audiobook_maker.library.qwen_ready", lambda device: device != "cpu")
+    for name in ("Anna", "Jim"):
+        web.post(f"{book}/cast", json={"name": name, "gender": "female" if name == "Anna" else "male"})
+    for number in (2, 3, 4):
+        web.patch(f"{book}/cast/{number}", json={"main": False, "voice": None})
+    marta = person(web, book)["voice"]
+
+    assert run(web, f"{book}/cast/voices", {"people": [2, 3]})["state"] == "done"
+    assert len(Designer.asked) == 1 and len(Designer.asked[0][0]) == 2
+    tom, anna = person(web, book, 2), person(web, book, 3)
+    assert all(p["main"] and p["voice"] == p["own"]["voices"][0] for p in (tom, anna))
+    assert person(web, book)["voice"] == marta and not person(web, book, 4)["main"]
+
+    # Who has a voice already gets that one, also after they went back to the standard voice.
+    assert "already have" in web.post(f"{book}/cast/voices", json={"people": [2, 3]}).json["error"]
+    web.patch(f"{book}/cast/2", json={"main": False, "voice": None})
+    run(web, f"{book}/cast/voices", {"people": [2]})
+    assert len(Designer.asked) == 1 and person(web, book, 2)["voice"] == tom["voice"] and person(web, book, 2)["main"]
+
+    assert run(web, f"{book}/cast/fit", {"people": [3, 4]})["state"] == "done"
+    assert [person(web, book, n)["voice"] for n in (3, 4)] == ["qwen_edith", "qwen_walter"]
+    assert person(web, book, 4)["main"] and person(web, book, 2)["voice"] == tom["voice"]
+
+    for people in ([], [99], "2"):
+        assert web.post(f"{book}/cast/voices", json={"people": people}).status_code == 400
+        assert web.post(f"{book}/cast/fit", json={"people": people}).status_code == 400
+
+
+def test_somebody_the_book_says_nothing_about_does_not_stop_the_others(web, book, monkeypatch):
+    ask = Ollama.ask
+    monkeypatch.setattr(Ollama, "ask", lambda self, instructions, text, shape:
+                        {"clues": "", "description": ""} if "Character: Tom" in text else ask(self, instructions, text, shape))
+    assert run(web, f"{book}/cast/voices", {"people": [1, 2]})["state"] == "done"
+    assert Designer.asked[0][0] == ["An old woman with a creaky voice.", "A man with a clear, natural voice."]

@@ -35,6 +35,8 @@ AGAIN = 2  # how often a Qwen piece with a mistake is read again
 WORKING = ("starting", "reading", "checking", "repairing", "writing", "people", "loading", "speakers",
            "describing", "designing", "fitting", "testing")
 VOICES_AT_ONCE = 4
+PLAIN = {"female": "A woman with a clear, natural voice.", "male": "A man with a clear, natural voice.",
+         "unknown": "An adult with a clear, natural voice."}
 STEPS = ("people", "fitting", "describing", "designing")  # these go in a few long steps
 TIME_TO_CANCEL = 60  # seconds before the computer turns off
 
@@ -656,14 +658,24 @@ class Studio:
 
     # Ready-made voices that fit the characters
 
-    def fit_voices(self, book_id):
-        """Give every main character the Qwen voice that fits best. Voices made from a description stay."""
+    def _chosen(self, book_id, numbers) -> list[dict]:
+        """The people that were ticked."""
+        if not isinstance(numbers, list) or not numbers:
+            raise Invalid("Tick one or more characters first.")
+        book = self._library.get(book_id)
+        return [self._library.person(book, number) for number in dict.fromkeys(numbers)]
+
+    def fit_voices(self, book_id, chosen=None):
+        """Give the chosen people the Qwen voice that fits best.
+
+        Without a choice, these are all main characters, and voices made from a description stay.
+        """
         with self._job_lock:
             settings = self._library.settings()
             if self._library.main_kind() != "qwen":
                 raise Invalid("The Qwen voices need the graphics card version of the app, and the graphics card turned on in Settings.")
-            people = [p["id"] for p in self._library.get(book_id)["cast"]
-                      if p["main"] and not p["storyteller"] and not (p["voice"] or "").startswith(OWN)]
+            people = [p["id"] for p in (self._library.get(book_id)["cast"] if chosen is None else self._chosen(book_id, chosen))
+                      if chosen is not None or p["main"] and not p["storyteller"] and not (p["voice"] or "").startswith(OWN)]
             if not people:
                 raise Invalid("There are no main characters to choose a voice for. Find or add them first.")
             ollama = self._make_ollama(settings["ollama_model"])
@@ -708,11 +720,19 @@ class Studio:
             raise Invalid("Describe the voice first.")
         self._begin_voices(book_id, "voice", [person])
 
-    def make_voices(self, book_id):
-        """Give every main character a voice of their own. The one who tells the story keeps the narrator's."""
-        people = [p for p in self._library.get(book_id)["cast"] if p["main"] and not p["storyteller"]]
-        if not people:
-            raise Invalid("There are no main characters yet. Find or add them first.")
+    def make_voices(self, book_id, chosen=None):
+        """Give the chosen people a voice of their own. Who has one already gets that one.
+
+        Without a choice, these are all main characters. The one who tells the story then keeps the narrator's.
+        """
+        if chosen is None:
+            people = [p for p in self._library.get(book_id)["cast"] if p["main"] and not p["storyteller"]]
+            if not people:
+                raise Invalid("There are no main characters yet. Find or add them first.")
+        else:
+            people = self._chosen(book_id, chosen)
+            if all(p["main"] and p["voice"] in self._library.made_for(p) for p in people):
+                raise Invalid("They already have a voice of their own. To make another one, choose “Describe a voice…” in the voice menu of a character.")
         self._begin_voices(book_id, "voices", people)
 
     def _begin_voices(self, book_id, kind, people):
@@ -734,6 +754,8 @@ class Studio:
 
         for number, one, book in self._with_ollama("describing", book_id, unknown, ollama) if unknown else ():
             prompt = describe(book, one, ollama)
+            if not prompt and kind == "voices":  # the book may say almost nothing about somebody, and the others should not wait for that
+                prompt = PLAIN[one["gender"]]
             if not prompt:
                 raise Invalid(f"Ollama gave no prompt for {one['name']}. Try again, or write one yourself.")
             library.change_person(book_id, number, {"prompt": prompt})
@@ -755,8 +777,8 @@ class Studio:
             for number in people:
                 one = person(number)
                 made = library.made_for(one)
-                if one["voice"] not in made:
-                    library.change_person(book_id, number, {"voice": made[-1]})
+                if not one["main"] or one["voice"] not in made:
+                    library.change_person(book_id, number, {"main": True, "voice": made[-1]})
 
 
 def _free_memory():

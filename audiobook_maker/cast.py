@@ -106,12 +106,15 @@ def free_voice(gender, used, wanted) -> str | None:
 
 
 def give_voices(book, choices: dict[int, list]):
-    """Give people the first of their choices that nobody else has. choices are voices for each id, the best first."""
+    """Give people the first of their choices that nobody else has, also if they had a standard voice.
+
+    choices are voices for each id, the best first.
+    """
     used = Counter([book["voice"], book["female"], book["male"],
                     *(p["voice"] for p in book["cast"] if p["main"] and p["id"] not in choices)])
     for person in book["cast"]:  # those who say most come first
         if fits := choices.get(person["id"]):
-            person["voice"] = min(fits, key=lambda voice: used[voice])
+            person["main"], person["voice"] = True, min(fits, key=lambda voice: used[voice])
             used[person["voice"]] += 1
 
 

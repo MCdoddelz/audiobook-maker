@@ -74,6 +74,12 @@
       <button id="add-person">Add character</button>
       <button id="find" data-one="task">Find characters</button>
     </div>
+    <div class="row" id="choose-people">
+      <label class="check"><input type="checkbox" id="all-people"><span>Characters</span></label>
+      <span id="chosen-people" class="muted"></span>
+      <button id="fit-chosen" title="Ollama chooses the ready-made Qwen voice that fits each ticked character best">Choose Qwen voices</button>
+      <button id="make-chosen" title="Ollama writes a prompt for each ticked character, and Qwen makes a new voice from it">Make own voices</button>
+    </div>
     <ul id="people"></ul>
   </section>
 

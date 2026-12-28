@@ -86,6 +86,8 @@ Press ☆ to make it a favorite: then every book can use it, and it stays when y
 The **Voices** page lists all your own voices.
 
 **Change all voices → Main characters to their own voices** does this for all main characters at once.
+To choose the characters yourself, tick them in the list, also the ones with a standard voice, and press **Make own voices**.
+**Choose Qwen voices** gives the ticked characters the ready-made voices that fit them best.
 This needs the graphics card, and another 4.5 GB downloaded the first time.
 
 ## Series, cover and other details

@@ -363,12 +363,12 @@ def create_app(library: Library, studio: Studio) -> Flask:
 
     @app.post("/api/books/<book_id>/cast/fit")
     def fit_voices(book_id):
-        studio.fit_voices(book_id)
+        studio.fit_voices(book_id, (request.get_json(silent=True) or {}).get("people"))
         return "", 204
 
     @app.post("/api/books/<book_id>/cast/voices")
     def make_voices(book_id):
-        studio.make_voices(book_id)
+        studio.make_voices(book_id, (request.get_json(silent=True) or {}).get("people"))
         return "", 204
 
     @app.patch("/api/books/<book_id>/chapters/<int:number>/speakers")

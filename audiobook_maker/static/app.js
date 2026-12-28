@@ -12,6 +12,7 @@ let preparing = false; // whether a sample is being prepared, here or in another
 let voices = [];      // groups of voices: Qwen and Kokoro, female and male
 let chapter = null;   // the open chapter as the speakers view shows it
 let part = "text";    // the open part of the book page: text, cast, words, details or mistakes
+let ticked = new Set();  // the ids of the characters that are ticked
 let describing = null; // the character whose own voice is being made on the page
 let queue = [];       // the books that wait to be made
 let speakersShown = false;
@@ -255,6 +256,7 @@ async function openBook(id) {
   book = opened;
   $("book").hidden = false;
   describing = null;
+  ticked.clear();
   current = Math.max(0, book.chapters.findIndex((c) => c.include));
   $("saved").textContent = "";
   for (const field of ["title", "author", "series", "number", "narrator"]) $(field).value = book[field];
@@ -541,7 +543,7 @@ function drawCast() {
   $("find").textContent = book.cast.length ? "Find again" : "Find characters";
   $("find").className = book.cast.length ? "" : "primary";
 
-  const standard = (field, name, note, count) => element("li", { className: "standard" },
+  const standard = (field, name, note, count) => element("li", { className: "standard" }, element("span"),
     element("div", {}, element("div", { className: "serif", textContent: name }), element("small", { textContent: note })),
     element("span", { className: "muted", textContent: count }), element("span"),
     select(voiceMenu(field, book.own_voices), book[field], `Voice of ${name}`, (value) => change("PATCH", `/books/${book.id}`, { [field]: value })),
@@ -552,7 +554,29 @@ function drawCast() {
     standard("female", "Other women", "Standard female voice", lineCount(lines(minor("female")))),
     standard("male", "Other men", "Standard male voice", lineCount(lines(minor("male")))),
     ...book.cast.flatMap((person) => (person.id === describing ? [drawPerson(person), drawOwnVoice(person)] : [drawPerson(person)])));
+  drawTicked();
 }
+
+// The characters that are ticked, to give them all a voice at once
+
+const tickedPeople = () => book.cast.filter((p) => ticked.has(p.id));
+
+function drawTicked() {
+  const count = tickedPeople().length, all = $("all-people");
+  $("choose-people").hidden = !book.cast.length;
+  $("chosen-people").textContent = count ? `${count} of ${book.cast.length} chosen` : "Tick characters to give them all a voice at once";
+  all.checked = count > 0 && count === book.cast.length;
+  all.indeterminate = count > 0 && count < book.cast.length;
+  for (const id of ["fit-chosen", "make-chosen"]) once("task", $(id), () => !book || !tickedPeople().length);
+}
+
+const voicesForTicked = (path, action, question) => attempt(async () => {
+  const people = tickedPeople().map((p) => p.id);
+  if (!(await ask(question(people.length === 1 ? tickedPeople()[0].name : `these ${people.length} characters`), action))) return;
+  await begin(`/books/${book.id}/cast/${path}`, { people });
+  ticked.clear();
+  if (book) drawCast();
+});
 
 function drawPerson(person) {
   const name = element("input", { value: person.name, spellcheck: false });
@@ -576,7 +600,10 @@ function drawPerson(person) {
     }
   });
   const used = person.main ? person.voice || book.voice : book[person.gender] || book.voice;
-  return element("li", { className: person.main ? "" : "minor" },
+  const tick = element("input", { type: "checkbox", checked: ticked.has(person.id) });
+  tick.setAttribute("aria-label", `Choose ${person.name}`);
+  tick.onchange = () => { if (tick.checked) ticked.add(person.id); else ticked.delete(person.id); drawTicked(); };
+  return element("li", { className: person.main ? "" : "minor" }, tick,
     element("div", {}, name, element("small", { textContent: [person.storyteller ? "Tells the story" : "", ...person.aliases].filter(Boolean).join(", ") })),
     element("span", { className: "muted", textContent: lineCount(person.lines) }),
     select(GENDERS, person.gender, `Gender of ${person.name}`, (gender) => change("PATCH", castPath(person), { gender })),
@@ -827,6 +854,7 @@ const findCast = attempt(async () => {
   if (book.cast.length && !(await ask("Look for the characters again? Voices you chose are kept for the same names. Speakers you set by hand are replaced.", "Find again"))) return;
   await flush();
   await api("POST", `/books/${book.id}/cast/find`);
+  ticked.clear();
   job = (await api("GET", "/state")).job;
   if (book) drawBook();
 });
@@ -1185,6 +1213,9 @@ async function start() {
     drawPart();
   });
   $("find").onclick = findCast;
+  $("all-people").onchange = () => { ticked = new Set($("all-people").checked ? book.cast.map((p) => p.id) : []); drawCast(); };
+  $("fit-chosen").onclick = voicesForTicked("fit", "Choose voices", (who) => `Let Ollama choose the ready-made Qwen voice that fits ${who} best? This replaces the voices they have now.`);
+  $("make-chosen").onclick = voicesForTicked("voices", "Make voices", (who) => `Make an own voice for ${who}? Ollama writes a prompt from the book, and Qwen makes the voice. Characters who already have an own voice get that one.`);
   $("add-person").onclick = addPerson;
   $("more").onchange = () => {
     const action = $("more").value;
