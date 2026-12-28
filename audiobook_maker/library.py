@@ -197,6 +197,11 @@ def _set_text(chapter, text):
     chapter["text"] = text
 
 
+def _spoken(chapter, shift=0) -> dict:
+    """Who says the quotation at each place, for a text that starts this much later."""
+    return {(a + shift, b + shift): who for (a, b), who in zip(quotes(chapter["text"]), chapter["speakers"])}
+
+
 class Library:
     def __init__(self, root: Path | None = None):
         self.root = root or data_folder()
@@ -428,10 +433,11 @@ class Library:
             cut = _place_in(original["text"], text, len(text) - len(after))
             first = after.split("\n", 1)[0].strip()
             title = first if len(first) <= 60 and not re.search(r"[.,;:]$", first) else f"{chapter['title']}, continued"
-            count = len(quotes(before))
-            new = {**chapter, "title": title, "text": after, "speakers": chapter["speakers"][count:],
+            # Which marks count as quotation marks depends on the whole text, so a part can have other quotations.
+            said, start = _spoken(chapter), len(text) - len(after)
+            new = {**chapter, "title": title, "text": after, "speakers": [said.get((a + start, b + start)) for a, b in quotes(after)],
                    "original": {"title": title, "text": original["text"][cut:] or after}}
-            chapter.update(text=before, speakers=chapter["speakers"][:count],
+            chapter.update(text=before, speakers=[said.get(place) for place in quotes(before)],
                            original={**original, "text": original["text"][:cut].rstrip() or before})
             chapters.insert(number + 1, new)
         return self._change_order(book_id, change)
@@ -446,8 +452,9 @@ class Library:
 
             def both(*texts):
                 return "\n\n".join(text for text in texts if text.strip())
-            chapter.update(text=both(chapter["text"], following["text"]),
-                           speakers=chapter["speakers"] + following["speakers"],
+            text = both(chapter["text"], following["text"])
+            said = {**_spoken(chapter), **_spoken(following, len(text) - len(following["text"]))}
+            chapter.update(text=text, speakers=[said.get(place) for place in quotes(text)],
                            include=chapter["include"] or following["include"],
                            original={**chapter["original"], "text": both(chapter["original"]["text"], following["original"]["text"])})
         return self._change_order(book_id, change)
@@ -456,6 +463,10 @@ class Library:
 
     def _others_in(self, series: str, number: str, book_id="") -> list[str]:
         """The other books of this series: first the ones before this book, the nearest first."""
+        with self._lock:  # a book can be changed or removed by another request
+            return self._find_others(series, number, book_id)
+
+    def _find_others(self, series, number, book_id):
         found = []
         for other in self.ids() if series else ():
             saved = (self.folder(other) / "book.json").stat().st_mtime_ns
@@ -470,7 +481,8 @@ class Library:
 
     def series_books(self, book_id, book) -> list[str]:
         """The titles of the other books in its series."""
-        return [self._series[other][1] for other in self._others_in(book["series"], book["number"], book_id)]
+        with self._lock:
+            return [self._series[other][1] for other in self._others_in(book["series"], book["number"], book_id)]
 
     def _series_people(self, others) -> list[list[dict]]:
         """The characters of these books, for each book. Voices that were deleted are left out."""
@@ -535,7 +547,10 @@ class Library:
                 raise Invalid("There are no other books of this series in the library.")
             book.update({key: self.get(others[0])[key] for key in ("voice", "female", "male")})
             count = len(copy_voices(book["cast"], self._series_people(others)))
-        return self._change(book_id, change), count
+        with self._lock:
+            self._change(book_id, change)
+            self._share_voices(book_id)
+            return self.get(book_id), count
 
     # Covers
 
@@ -567,8 +582,14 @@ class Library:
         return "qwen" if qwen_ready(self.settings()["device"]) else "kokoro"
 
     def give_voices(self, book_id, choices: dict[int, list], chosen=False):
-        """chosen tells that the user asked for these voices, so they stay when the series has others."""
+        """chosen tells that the user asked for these voices, so they stay when the series has others.
+
+        Without it, people whose voice the user chose in the meantime keep that one.
+        """
         def change(book):
+            nonlocal choices
+            if not chosen:
+                choices = {p["id"]: choices[p["id"]] for p in book["cast"] if p["id"] in choices and p.get("auto")}
             give_voices(book, choices)
             for person in book["cast"]:
                 if chosen and person["id"] in choices:
@@ -646,6 +667,7 @@ class Library:
 
     def new_voice(self, book_id, number, prompt: str, clip: bytes) -> str:
         """Keep a voice that was made from a prompt, named after the character."""
+        self.person(self.get(book_id), number)  # they may be removed by now
         voice = f"{OWN}{uuid.uuid4().hex[:12]}"
         own_clip(voice).parent.mkdir(exist_ok=True)
         save(own_clip(voice), clip)

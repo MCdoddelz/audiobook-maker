@@ -39,7 +39,9 @@ async function api(method, path, body) {
 }
 
 let toastTimer;
-const complain = (error) => tell(error.message, true);
+const complain = (error) => {
+  if (error.name !== "AbortError") tell(error.message, true);  // the browser says that when a sound is stopped before it starts
+};
 function tell(text, bad = false) {
   $("toast").textContent = text;
   $("toast").classList.toggle("problem", bad);
@@ -1213,7 +1215,12 @@ async function start() {
     drawPart();
   });
   $("find").onclick = findCast;
-  $("all-people").onchange = () => { ticked = new Set($("all-people").checked ? book.cast.map((p) => p.id) : []); drawCast(); };
+  $("all-people").onchange = () => {
+    const { checked } = $("all-people");
+    ticked = new Set(checked ? book.cast.map((p) => p.id) : []);
+    for (const box of $("people").querySelectorAll("li > input[type=checkbox]")) box.checked = checked;
+    drawTicked();
+  };
   $("fit-chosen").onclick = voicesForTicked("fit", "Choose voices", (who) => `Let Ollama choose the ready-made Qwen voice that fits ${who} best? This replaces the voices they have now.`);
   $("make-chosen").onclick = voicesForTicked("voices", "Make voices", (who) => `Make an own voice for ${who}? Ollama writes a prompt from the book, and Qwen makes the voice. Characters who already have an own voice get that one.`);
   $("add-person").onclick = addPerson;

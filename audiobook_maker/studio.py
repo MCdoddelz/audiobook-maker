@@ -685,9 +685,11 @@ class Studio:
 
     def _fit(self, book_id, people, ollama):
         choices = {}
-        for number, person, book in self._with_ollama("fitting", book_id, people, ollama):
-            choices[number] = fitting(book, person, ollama)
-        self._library.give_voices(book_id, choices, chosen=self.job["kind"] == "fit")
+        try:
+            for number, person, book in self._with_ollama("fitting", book_id, people, ollama):
+                choices[number] = fitting(book, person, ollama)
+        finally:  # what was chosen before a problem is not lost
+            self._library.give_voices(book_id, choices, chosen=self.job["kind"] == "fit")
 
     def _with_ollama(self, state, book_id, people, ollama):
         """Go through people with a free graphics card and progress on the screen, and unload Ollama at the end."""
@@ -699,7 +701,9 @@ class Studio:
             for done, number in enumerate(people):
                 progress(done, len(people))
                 book = self._library.get(book_id)
-                person = self._library.person(book, number)
+                person = next((p for p in book["cast"] if p["id"] == number), None)
+                if person is None:  # removed in the meantime
+                    continue
                 self.job["chapter"] = person["name"]
                 yield number, person, book
             progress(len(people), len(people))
@@ -749,8 +753,15 @@ class Studio:
     def _own_voices(self, book_id, people, unknown, ollama):
         library, kind = self._library, self.job["kind"]
 
-        def person(number):
-            return library.person(library.get(book_id), number)
+        def still_there(numbers):
+            """The ones of these people who were not removed in the meantime."""
+            cast = {p["id"]: p for p in library.get(book_id)["cast"]}
+            return [cast[number] for number in numbers if number in cast]
+
+        def use(one):
+            made = library.made_for(one)
+            if made and (not one["main"] or one["voice"] not in made):
+                library.change_person(book_id, one["id"], {"main": True, "voice": made[-1]})
 
         for number, one, book in self._with_ollama("describing", book_id, unknown, ollama) if unknown else ():
             prompt = describe(book, one, ollama)
@@ -762,23 +773,27 @@ class Studio:
         if kind == "describe":
             return
 
-        new = [n for n in people if kind == "voice" or not library.made_for(person(n))]
+        new = []
+        for one in still_there(people):
+            if kind == "voice" or not library.made_for(one):
+                new.append(one["id"])
+            else:
+                use(one)
         progress = self._progress("designing")
         for at in range(0, len(new), VOICES_AT_ONCE):
             progress(at, len(new), len(new[at:at + VOICES_AT_ONCE]))
-            group = [person(n) for n in new[at:at + VOICES_AT_ONCE]]
+            group = still_there(new[at:at + VOICES_AT_ONCE])
+            if not group:
+                continue
             prompts = [p["own"]["prompt"] for p in group]
             with self._voice_lock:
                 clips = self._get_narrator().design(prompts, max(p["own"].get("made", 0) for p in group))
             for one, prompt, clip in zip(group, prompts, clips):
-                library.new_voice(book_id, one["id"], prompt, build.wav(clip))
+                if still_there([one["id"]]):
+                    library.new_voice(book_id, one["id"], prompt, build.wav(clip))
+                    if kind == "voices":  # at once, so that stopping does not lose it
+                        use(*still_there([one["id"]]))
         progress(len(new), len(new))
-        if kind == "voices":
-            for number in people:
-                one = person(number)
-                made = library.made_for(one)
-                if not one["main"] or one["voice"] not in made:
-                    library.change_person(book_id, number, {"main": True, "voice": made[-1]})
 
 
 def _free_memory():
