@@ -32,6 +32,7 @@ jobs:
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\S$([char]0xF8)ren $([char]0xC6)g\AppData\Local"
           $env:AUDIOBOOK_MAKER_SOURCE = "file:///" + $env:GITHUB_WORKSPACE.Replace("\", "/")
           Get-Content -Raw windows-setup.ps1 | iex
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Audiobook Maker\downloads") { throw "The downloads are still there." }
       - name: Make a book
         shell: powershell
         run: |

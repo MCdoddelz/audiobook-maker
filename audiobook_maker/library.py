@@ -211,6 +211,15 @@ class Library:
         self._series = {}  # book id: when it was saved, and its title, series and number
         self._move_old_voices()
 
+    def clean_up(self):
+        """Delete the hidden folders of books that were half added or half removed when the app stopped."""
+        for folder in self._books.glob(".*"):
+            try:
+                if folder.stat().st_mtime < time.time() - 3600:  # not what another window is doing now
+                    shutil.rmtree(folder, ignore_errors=True)
+            except FileNotFoundError:
+                pass
+
     def locked(self):
         """Use this in a with statement to keep everything as it is for a while."""
         return self._lock

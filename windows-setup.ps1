@@ -83,6 +83,7 @@
         Invoke-WebRequest -UseBasicParsing "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $installer
         $done = Start-Process $installer "/install", "/passive", "/norestart" -Verb RunAs -Wait -PassThru
         if ($done.ExitCode -notin 0, 1638, 3010) { throw "Microsoft's C++ library could not be installed (code $($done.ExitCode))." }
+        Remove-Item $installer -ErrorAction SilentlyContinue
     }
 
     # uv installs Python and the packages the app needs, all inside the app's folder.
@@ -128,6 +129,10 @@
     } finally {
         foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
     }
+
+    # Everything is installed now, so the downloads are only a second copy. When the graphics card could not be used,
+    # they stay, because the next try needs them again.
+    if (-not $extra) { Remove-Item "$root\downloads" -Recurse -Force -ErrorAction SilentlyContinue }
 
     # The window stays open when something goes wrong, so that you can read why.
     $start = "$root\Audiobook Maker.cmd"

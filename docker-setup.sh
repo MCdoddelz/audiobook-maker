@@ -102,6 +102,14 @@ echo "Testing the voice..."
 "${docker[@]}" compose run --rm audiobook-maker --check
 "${docker[@]}" compose up -d
 "${docker[@]}" image prune -f --filter label=app=audiobook-maker >/dev/null  # the version before this one
+# Docker also keeps the downloads, and the steps that older versions were built with. The steps of this version are
+# "shared" with the app itself, so they take no extra space and make the next update quick. Leave other programs alone.
+steps='GPU. = 0 .*rocm/whl-next|/app/pyproject.toml --extra gpu|--no-deps /app|COPY audiobook_maker /app/audiobook_maker'
+unused=$("${docker[@]}" buildx du --verbose 2>/dev/null | STEPS=$steps awk 'BEGIN { RS = "" }
+    /\nShared:[ \t]*false/ && $0 ~ ENVIRON["STEPS"] { ids = ids (ids ? "|" : "") $2 } END { print ids }') || unused=
+if [ -n "$unused" ]; then
+    "${docker[@]}" buildx prune -f --filter "id~=\"^($unused)\$\"" | awk '/^Total/ { print "Removed what older versions left behind in Docker: " $NF }' || true
+fi
 
 for _ in $(seq 60); do
     curl -s "$address/api/state" >/dev/null && ready=1 && break

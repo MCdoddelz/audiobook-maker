@@ -463,6 +463,7 @@ def serve(port: int, open_browser: bool = True):
             raise
         raise VoiceError(f"Port {port} is in use. If the app is already running, open {address}. "
                          f"Otherwise choose another port with --port.") from None
+    library.clean_up()
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     say(f"Audiobook Maker is running at {address}\nLeave this window open. Closing it stops the app.")
     if open_browser:

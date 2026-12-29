@@ -135,6 +135,13 @@ def tidy(plans, speed, work: Path):
             path.unlink()
 
 
+def tidy_unfinished(work: Path):
+    """Delete the chapters that were joined for an audiobook that was not finished. The pieces are kept."""
+    for pattern in ("chapter-*.wav", "*.aac", "metadata.txt", "cover"):
+        for path in work.glob(pattern):
+            path.unlink()
+
+
 def _ffmpeg(*arguments):
     result = ffmpeg.run("-y", *arguments, stdin=subprocess.DEVNULL)
     if result.returncode:
@@ -196,26 +203,36 @@ def write_m4b(book, chapters, wavs, output: Path, work: Path, progress=lambda do
         inputs += ["-i", work / "cover"]
         maps += ["-map", "2:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic"]
     partial = output.with_name(output.name + ".part")
-    _ffmpeg(*inputs, *maps, "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", partial)
     try:
+        _ffmpeg(*inputs, *maps, "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", partial)
         patiently(partial.replace, output)
     except PermissionError:  # Windows does not replace a file that is being played
         raise BuildError(f"{output.name} is open in another program or browser tab. Close it, then make the audiobook again. "
                          "What was read is kept.") from None
+    finally:
+        patiently(partial.unlink, True)
 
 
-def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: None):
+def write_mp3s(book, chapters, wavs, folder: Path, progress=lambda done, total: None, again=False):
+    """Write one MP3 per chapter. again means that the folder has those of this book from before."""
     folder.mkdir(parents=True, exist_ok=True)
     details = _details(book)
     if book.series:
         details.update(series=book.series, **({"series-part": book.number} if book.number else {}))
     tags = [part for key, value in details.items() for part in ("-metadata", f"{key}={value}")]
 
+    names = [f"{number:03} {safe_name(chapter.title)}.mp3" for number, chapter in enumerate(chapters, 1)]
+
     def encode(number, wav):
         title = chapters[number - 1].title
         _ffmpeg("-i", wav, *LOUDNESS, "-b:a", "64k", "-metadata", f"title={title}", *tags,
-                "-metadata", f"track={number}/{len(wavs)}", folder / f"{number:03} {safe_name(title)}.mp3")
+                "-metadata", f"track={number}/{len(wavs)}", folder / names[number - 1])
     _encode_all(wavs, encode, progress)
+    if again:  # chapters that have another name or number now
+        written = {name.casefold() for name in names}  # Windows sees no difference between A and a
+        for path in folder.glob("[0-9][0-9][0-9] *.mp3"):
+            if path.name.casefold() not in written:
+                patiently(path.unlink)
 
 
 def safe_name(title: str) -> str:

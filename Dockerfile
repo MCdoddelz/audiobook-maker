@@ -8,7 +8,7 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir uv
 ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 UV_LINK_MODE=copy
 
 # These large steps come before the app itself, so that an update does not download them again.
-# The downloads are kept as well, for when a new version changes what the app needs.
+# The downloads are kept until the app works, so that a failed try does not start over. docker-setup.sh then removes them.
 # PyTorch 2.16 removed a function the Kokoro library needs, so stay on 2.15. Keep this the same as in install.sh.
 ARG GPU=0
 RUN --mount=type=cache,target=/root/.cache/pip [ "$GPU" = 0 ] || pip install \

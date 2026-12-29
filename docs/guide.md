@@ -142,6 +142,7 @@ bought from Amazon, and the newer KFX files cannot be read.
   Do not run both at the same time.
 - The app only sees its own folders and the one for audiobooks. That is why another folder has to be given to the script first.
 - [Ollama](https://ollama.com) stays a separate program. The app finds it on port 11434, also when it runs in Docker itself.
+- After an update, the script removes the downloads and the parts of older versions that Docker kept. It leaves other programs in Docker alone.
 - **Turn off the computer afterwards** uses a small helper outside Docker, which the script installs for your user
   (`audiobook-maker-power` in `~/.config/systemd/user`).
 

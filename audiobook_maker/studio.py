@@ -417,10 +417,14 @@ class Studio:
                 if effort:
                     self._library.measure(key, effort, seconds, notice or bool(self.engine()["notice"]))
         job.update(state="writing", seconds_left=None, before=0, done=0, total=len(chapters))
-        output = self._library.output_path(book_id, build.safe_name(book["title"]))
-        build.write_m4b(details, chapters, wavs, output, work, writing)
-        if settings["mp3"]:
-            build.write_mp3s(details, chapters, wavs, output.with_suffix(""), writing)
+        try:
+            output = self._library.output_path(book_id, build.safe_name(book["title"]))
+            build.write_m4b(details, chapters, wavs, output, work, writing)
+            if settings["mp3"]:
+                build.write_mp3s(details, chapters, wavs, output.with_suffix(""), writing, str(output) == book["audio"])
+        except BaseException:
+            build.tidy_unfinished(work)
+            raise
         used = {build.piece_path(work, text, voice, book["speed"]).name for pieces in plans for text, voice, _ in pieces}
         mistakes = self._library.get(book_id).get("mistakes") or []
         self._library.set_mistakes(book_id, [m for m in mistakes if m["file"] in used])
